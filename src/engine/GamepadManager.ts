@@ -579,13 +579,22 @@ export class GamepadPoller {
 
   private pickActivePad(pads: (Gamepad | null)[], deadzone: number): Gamepad | null {
     // Prefer whichever connected controller is actively sending a button or axis input
+    const btnThresh = Math.min(deadzone, 0.2);
     for (let i = 0; i < pads.length; i++) {
       const p = pads[i];
       if (!p || !p.connected) continue;
-      const anyBtn = p.buttons.some((b) => b.pressed || b.value > deadzone);
+      const anyBtn = p.buttons.some((b) => b.pressed || b.value > btnThresh);
       if (anyBtn) {
         this.activePadIndex = p.index;
         return p;
+      }
+      const baseline = this.restAxes.get(p.index);
+      if (baseline && baseline.length === p.axes.length) {
+        const anyAxis = p.axes.some((v, idx) => Math.abs((v ?? 0) - (baseline[idx] ?? 0)) > 0.35);
+        if (anyAxis) {
+          this.activePadIndex = p.index;
+          return p;
+        }
       }
     }
     if (this.activePadIndex !== null) {
@@ -604,7 +613,8 @@ export class GamepadPoller {
   public poll(
     config: ControllerConfig,
     laneCount: 4 | 5,
-    events: ControllerEvents
+    events: ControllerEvents,
+    rawButtonThreshold?: number
   ): boolean {
     if (typeof navigator === 'undefined' || !navigator.getGamepads) return false;
     const pads = navigator.getGamepads();
@@ -615,11 +625,12 @@ export class GamepadPoller {
     const binding = config.customBinding ?? getPresetBinding(config.preset, brand, laneCount);
     const buttons = activePad.buttons;
     const deadzone = config.deadzone;
+    const rawThresh = rawButtonThreshold ?? deadzone;
 
-    const isBtnDown = (idx: number | null | undefined): boolean => {
+    const isBtnDown = (idx: number | null | undefined, thresh = deadzone): boolean => {
       if (idx === null || idx === undefined || idx < 0 || idx >= buttons.length) return false;
       const b = buttons[idx];
-      return b.pressed || b.value > deadzone;
+      return b.pressed || b.value > thresh;
     };
 
     const dirs = decodePadDirections(activePad, deadzone);
@@ -653,7 +664,7 @@ export class GamepadPoller {
     const prevRaw = this.prevRawButtons.get(activePad.index) ?? [];
     const nextRaw: boolean[] = new Array(buttons.length);
     for (let i = 0; i < buttons.length; i++) {
-      const pressed = isBtnDown(i);
+      const pressed = isBtnDown(i, rawThresh);
       nextRaw[i] = pressed;
       if (pressed !== Boolean(prevRaw[i])) {
         events.onRawButton?.(i, pressed);

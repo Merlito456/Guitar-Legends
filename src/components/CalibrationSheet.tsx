@@ -57,16 +57,21 @@ export function CalibrationSheet({
   const [controllers, setControllers] = useState<ConnectedControllerInfo[]>([]);
   const [pressedLanes, setPressedLanes] = useState<boolean[]>([false, false, false, false, false]);
   const [lastRawBtn, setLastRawBtn] = useState<string | null>(null);
+  const [liveInputSummary, setLiveInputSummary] = useState<string>('None yet');
+  const [lastKeyEvent, setLastKeyEvent] = useState<string | null>(null);
   const [remapTarget, setRemapTarget] = useState<RemapTarget | null>(null);
   const [wizardStep, setWizardStep] = useState<number | null>(null);
   const wizardDraftRef = useRef<{ lanes: number[]; laneAxes: Array<AxisBinding | null> } | null>(null);
   const wizardStepRef = useRef<number | null>(null);
   wizardStepRef.current = wizardStep;
+  const lastWizardAtRef = useRef(0);
   const remapRef = useRef<RemapTarget | null>(null);
   remapRef.current = remapTarget;
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const onUpdateRef = useRef(onUpdate);
+  onUpdateRef.current = onUpdate;
 
   useEffect(() => {
     return () => {
@@ -84,151 +89,193 @@ export function CalibrationSheet({
     window.addEventListener('gamepadconnected', syncList);
     window.addEventListener('gamepaddisconnected', syncList);
 
+    const handleKey = (e: KeyboardEvent) => {
+      setLastKeyEvent(`${e.key} (${e.code})`);
+    };
+    window.addEventListener('keydown', handleKey, { passive: true });
+
     let rafId = 0;
+    let lastSummary = '';
     const poll = () => {
       rafId = requestAnimationFrame(poll);
+      const rawPads = navigator.getGamepads ? navigator.getGamepads() : [];
       const pads = listConnectedControllers();
       const primary = pads[0];
       const brand = primary?.brand ?? 'xbox';
 
-      poller.poll(settingsRef.current.controller, 5, {
-        onLaneDown: (lane) =>
-          setPressedLanes((prev) => prev.map((v, i) => (i === lane ? true : v))),
-        onLaneUp: (lane) =>
-          setPressedLanes((prev) => prev.map((v, i) => (i === lane ? false : v))),
-        onOverdrive: () => {},
-        onPause: () => {},
-        onConfirm: () => {},
-        onRawButton: (btnIdx, pressed) => {
-          if (!pressed) return;
-          setLastRawBtn(`${getButtonLabel(btnIdx, brand)} (btn ${btnIdx})`);
+      // Build ultra-sensitive live input readout so user can immediately verify what the browser sees
+      const activeParts: string[] = [];
+      for (let pi = 0; pi < rawPads.length; pi++) {
+        const gp = rawPads[pi];
+        if (!gp || !gp.connected) continue;
+        for (let bi = 0; bi < gp.buttons.length; bi++) {
+          const b = gp.buttons[bi];
+          if (b && (b.pressed || b.value > 0.08)) {
+            activeParts.push(`B${bi}:${b.value.toFixed(2)}`);
+          }
+        }
+        for (let ai = 0; ai < gp.axes.length; ai++) {
+          const v = gp.axes[ai] ?? 0;
+          if (Math.abs(v) > 0.25 && Math.abs(v - -1) > 0.12) {
+            activeParts.push(`A${ai}:${v.toFixed(2)}`);
+          }
+        }
+      }
+      const summary = activeParts.length > 0 ? activeParts.join(' · ') : 'None yet';
+      if (summary !== lastSummary) {
+        lastSummary = summary;
+        setLiveInputSummary(summary);
+      }
 
-          const curCtrl = settingsRef.current.controller;
-          const makeBase = (): ControllerBinding => {
-            const preset = getPresetBinding(curCtrl.preset, brand, 5);
-            return curCtrl.customBinding
-              ? {
-                  ...curCtrl.customBinding,
-                  lanes: [...curCtrl.customBinding.lanes],
-                  laneAxes: curCtrl.customBinding.laneAxes
-                    ? [...curCtrl.customBinding.laneAxes]
-                    : [null, null, null, null, null],
+      poller.poll(
+        settingsRef.current.controller,
+        5,
+        {
+          onLaneDown: (lane) =>
+            setPressedLanes((prev) => prev.map((v, i) => (i === lane ? true : v))),
+          onLaneUp: (lane) =>
+            setPressedLanes((prev) => prev.map((v, i) => (i === lane ? false : v))),
+          onOverdrive: () => {},
+          onPause: () => {},
+          onConfirm: () => {},
+          onRawButton: (btnIdx, pressed) => {
+            if (!pressed) return;
+            setLastRawBtn(`${getButtonLabel(btnIdx, brand)} (btn ${btnIdx})`);
+
+            const curCtrl = settingsRef.current.controller;
+            const makeBase = (): ControllerBinding => {
+              const preset = getPresetBinding(curCtrl.preset, brand, 5);
+              return curCtrl.customBinding
+                ? {
+                    ...curCtrl.customBinding,
+                    lanes: [...curCtrl.customBinding.lanes],
+                    laneAxes: curCtrl.customBinding.laneAxes
+                      ? [...curCtrl.customBinding.laneAxes]
+                      : [null, null, null, null, null],
+                  }
+                : {
+                    ...preset,
+                    lanes: [...preset.lanes],
+                    laneAxes: [null, null, null, null, null],
+                  };
+            };
+
+            const wStep = wizardStepRef.current;
+            if (wStep !== null && wizardDraftRef.current) {
+              const now = performance.now();
+              if (now - lastWizardAtRef.current < 220) return;
+              lastWizardAtRef.current = now;
+              wizardDraftRef.current.lanes[wStep] = btnIdx;
+              wizardDraftRef.current.laneAxes[wStep] = null;
+              if (curCtrl.rumbleEnabled) triggerGamepadRumble(0.35, 50);
+              if (wStep < 3) {
+                setWizardStep(wStep + 1);
+              } else {
+                const base = makeBase();
+                for (let i = 0; i < 4; i++) {
+                  base.lanes[i] = wizardDraftRef.current.lanes[i];
+                  base.laneAxes![i] = wizardDraftRef.current.laneAxes[i];
                 }
-              : {
-                  ...preset,
-                  lanes: [...preset.lanes],
-                  laneAxes: [null, null, null, null, null],
-                };
-          };
-
-          const wStep = wizardStepRef.current;
-          if (wStep !== null && wizardDraftRef.current) {
-            wizardDraftRef.current.lanes[wStep] = btnIdx;
-            wizardDraftRef.current.laneAxes[wStep] = null;
-            if (curCtrl.rumbleEnabled) triggerGamepadRumble(0.35, 50);
-            if (wStep < 3) {
-              setWizardStep(wStep + 1);
-            } else {
-              const base = makeBase();
-              for (let i = 0; i < 4; i++) {
-                base.lanes[i] = wizardDraftRef.current.lanes[i];
-                base.laneAxes![i] = wizardDraftRef.current.laneAxes[i];
+                onUpdateRef.current({ controller: { ...curCtrl, customBinding: base } });
+                wizardDraftRef.current = null;
+                setWizardStep(null);
               }
-              onUpdate({ controller: { ...curCtrl, customBinding: base } });
-              wizardDraftRef.current = null;
-              setWizardStep(null);
+              return;
             }
-            return;
-          }
 
-          const target = remapRef.current;
-          if (!target) return;
+            const target = remapRef.current;
+            if (!target) return;
 
-          const base = makeBase();
-          if (target.kind === 'lane') {
-            base.lanes[target.index] = btnIdx;
-            base.laneAxes![target.index] = null;
-          } else if (target.kind === 'strumUp') {
-            base.strumUp = btnIdx;
-          } else if (target.kind === 'strumDown') {
-            base.strumDown = btnIdx;
-          } else if (target.kind === 'overdrive') {
-            base.overdrive = btnIdx;
-          } else if (target.kind === 'pause') {
-            base.pause = btnIdx;
-          } else if (target.kind === 'back') {
-            base.back = btnIdx;
-          } else if (target.kind === 'restart') {
-            base.restart = btnIdx;
-          }
+            const base = makeBase();
+            if (target.kind === 'lane') {
+              base.lanes[target.index] = btnIdx;
+              base.laneAxes![target.index] = null;
+            } else if (target.kind === 'strumUp') {
+              base.strumUp = btnIdx;
+            } else if (target.kind === 'strumDown') {
+              base.strumDown = btnIdx;
+            } else if (target.kind === 'overdrive') {
+              base.overdrive = btnIdx;
+            } else if (target.kind === 'pause') {
+              base.pause = btnIdx;
+            } else if (target.kind === 'back') {
+              base.back = btnIdx;
+            } else if (target.kind === 'restart') {
+              base.restart = btnIdx;
+            }
 
-          onUpdate({
-            controller: {
-              ...curCtrl,
-              customBinding: base,
-            },
-          });
-          setRemapTarget(null);
-          if (curCtrl.rumbleEnabled) triggerGamepadRumble(0.4, 65);
-        },
-        onRawAxis: (axisIdx, sign, rest, pressed) => {
-          if (!pressed) return;
-          setLastRawBtn(`Axis ${axisIdx}${sign === 1 ? '+' : '-'}`);
+            onUpdateRef.current({
+              controller: {
+                ...curCtrl,
+                customBinding: base,
+              },
+            });
+            setRemapTarget(null);
+            if (curCtrl.rumbleEnabled) triggerGamepadRumble(0.4, 65);
+          },
+          onRawAxis: (axisIdx, sign, rest, pressed) => {
+            if (!pressed) return;
+            setLastRawBtn(`Axis ${axisIdx}${sign === 1 ? '+' : '-'}`);
 
-          const curCtrl = settingsRef.current.controller;
-          const makeBase = (): ControllerBinding => {
-            const preset = getPresetBinding(curCtrl.preset, brand, 5);
-            return curCtrl.customBinding
-              ? {
-                  ...curCtrl.customBinding,
-                  lanes: [...curCtrl.customBinding.lanes],
-                  laneAxes: curCtrl.customBinding.laneAxes
-                    ? [...curCtrl.customBinding.laneAxes]
-                    : [null, null, null, null, null],
+            const curCtrl = settingsRef.current.controller;
+            const makeBase = (): ControllerBinding => {
+              const preset = getPresetBinding(curCtrl.preset, brand, 5);
+              return curCtrl.customBinding
+                ? {
+                    ...curCtrl.customBinding,
+                    lanes: [...curCtrl.customBinding.lanes],
+                    laneAxes: curCtrl.customBinding.laneAxes
+                      ? [...curCtrl.customBinding.laneAxes]
+                      : [null, null, null, null, null],
+                  }
+                : {
+                    ...preset,
+                    lanes: [...preset.lanes],
+                    laneAxes: [null, null, null, null, null],
+                  };
+            };
+
+            const wStep = wizardStepRef.current;
+            if (wStep !== null && wizardDraftRef.current) {
+              const now = performance.now();
+              if (now - lastWizardAtRef.current < 220) return;
+              lastWizardAtRef.current = now;
+              wizardDraftRef.current.lanes[wStep] = -1;
+              wizardDraftRef.current.laneAxes[wStep] = { axis: axisIdx, sign, rest };
+              if (curCtrl.rumbleEnabled) triggerGamepadRumble(0.35, 50);
+              if (wStep < 3) {
+                setWizardStep(wStep + 1);
+              } else {
+                const base = makeBase();
+                for (let i = 0; i < 4; i++) {
+                  base.lanes[i] = wizardDraftRef.current.lanes[i];
+                  base.laneAxes![i] = wizardDraftRef.current.laneAxes[i];
                 }
-              : {
-                  ...preset,
-                  lanes: [...preset.lanes],
-                  laneAxes: [null, null, null, null, null],
-                };
-          };
-
-          const wStep = wizardStepRef.current;
-          if (wStep !== null && wizardDraftRef.current) {
-            wizardDraftRef.current.lanes[wStep] = -1;
-            wizardDraftRef.current.laneAxes[wStep] = { axis: axisIdx, sign, rest };
-            if (curCtrl.rumbleEnabled) triggerGamepadRumble(0.35, 50);
-            if (wStep < 3) {
-              setWizardStep(wStep + 1);
-            } else {
-              const base = makeBase();
-              for (let i = 0; i < 4; i++) {
-                base.lanes[i] = wizardDraftRef.current.lanes[i];
-                base.laneAxes![i] = wizardDraftRef.current.laneAxes[i];
+                onUpdateRef.current({ controller: { ...curCtrl, customBinding: base } });
+                wizardDraftRef.current = null;
+                setWizardStep(null);
               }
-              onUpdate({ controller: { ...curCtrl, customBinding: base } });
-              wizardDraftRef.current = null;
-              setWizardStep(null);
+              return;
             }
-            return;
-          }
 
-          const target = remapRef.current;
-          if (!target || target.kind !== 'lane') return;
+            const target = remapRef.current;
+            if (!target || target.kind !== 'lane') return;
 
-          const base = makeBase();
-          base.lanes[target.index] = -1;
-          base.laneAxes![target.index] = { axis: axisIdx, sign, rest };
-          onUpdate({
-            controller: {
-              ...curCtrl,
-              customBinding: base,
-            },
-          });
-          setRemapTarget(null);
-          if (curCtrl.rumbleEnabled) triggerGamepadRumble(0.4, 65);
+            const base = makeBase();
+            base.lanes[target.index] = -1;
+            base.laneAxes![target.index] = { axis: axisIdx, sign, rest };
+            onUpdateRef.current({
+              controller: {
+                ...curCtrl,
+                customBinding: base,
+              },
+            });
+            setRemapTarget(null);
+            if (curCtrl.rumbleEnabled) triggerGamepadRumble(0.4, 65);
+          },
         },
-      });
+        0.22
+      );
     };
     rafId = requestAnimationFrame(poll);
 
@@ -236,10 +283,11 @@ export function CalibrationSheet({
     return () => {
       cancelAnimationFrame(rafId);
       window.clearInterval(listTimer);
+      window.removeEventListener('keydown', handleKey);
       window.removeEventListener('gamepadconnected', syncList);
       window.removeEventListener('gamepaddisconnected', syncList);
     };
-  }, [tab, onUpdate]);
+  }, [tab]);
 
   const toggleMetronomeTest = () => {
     if (testing) {
@@ -312,6 +360,7 @@ export function CalibrationSheet({
         role="dialog"
         aria-modal="true"
         aria-label="Sync and controller settings"
+        data-controller-tab={tab === 'controller' ? 'true' : undefined}
         data-controller-remapping={remapTarget || wizardStep !== null ? 'true' : undefined}
         className="relative z-10 w-full max-w-md bg-[#13151B] rounded-t-2xl sm:rounded-2xl border-t sm:border border-white/[0.08] pb-safe sm:pb-0 animate-sheet-up"
       >
@@ -497,10 +546,18 @@ export function CalibrationSheet({
                     BSP-D3 / HID mode detected. Run the guided calibration below to map your real LT, LB, RT, RB (supports both buttons and trigger axes), or pair BSP-D3 with RB + HOME for Xbox mode.
                   </p>
                 ) : null}
-                {lastRawBtn !== null && primaryPad ? (
-                  <p className="text-[10px] font-mono-num text-[#9DA5B8] pt-0.5">
-                    Last input: {lastRawBtn}
-                  </p>
+                {primaryPad ? (
+                  <div className="rounded-lg bg-[#0B0C10]/70 border border-white/[0.06] px-2.5 py-1.5 space-y-0.5 text-[10px] font-mono-num">
+                    <p className="text-[#D7DCE8] truncate">
+                      Live signal: <span className="text-[#F59E0B]">{liveInputSummary}</span>
+                    </p>
+                    {lastRawBtn !== null ? (
+                      <p className="text-[#9DA5B8] truncate">Last button/axis: {lastRawBtn}</p>
+                    ) : null}
+                    {lastKeyEvent !== null ? (
+                      <p className="text-[#9DA5B8] truncate">Last key event: {lastKeyEvent}</p>
+                    ) : null}
+                  </div>
                 ) : null}
                 <div className="pt-1.5">
                   {wizardStep === null ? (
@@ -508,6 +565,7 @@ export function CalibrationSheet({
                       type="button"
                       onClick={() => {
                         setRemapTarget(null);
+                        lastWizardAtRef.current = 0;
                         wizardDraftRef.current = {
                           lanes: [...effectiveBinding.lanes],
                           laneAxes: effectiveBinding.laneAxes
@@ -526,16 +584,32 @@ export function CalibrationSheet({
                         Step {wizardStep + 1}/4:{' '}
                         {['Pull LT (Green)', 'Press LB (Red)', 'Pull RT (Amber)', 'Press RB (Cobalt)'][wizardStep]}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          wizardDraftRef.current = null;
-                          setWizardStep(null);
-                        }}
-                        className="text-[11px] font-medium text-[#F59E0B] shrink-0"
-                      >
-                        Cancel
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (wizardStep < 3) {
+                              setWizardStep(wizardStep + 1);
+                            } else {
+                              wizardDraftRef.current = null;
+                              setWizardStep(null);
+                            }
+                          }}
+                          className="text-[11px] font-medium text-[#A3ABC0]"
+                        >
+                          Skip
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            wizardDraftRef.current = null;
+                            setWizardStep(null);
+                          }}
+                          className="text-[11px] font-medium text-[#F59E0B]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

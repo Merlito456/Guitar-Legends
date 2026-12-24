@@ -253,12 +253,14 @@ export function useGamepadUI(options: GamepadUIOptions) {
         optsRef.current.onBack();
       }
 
-      if (justPressed('lb')) {
+      const inControllerTab = Boolean(document.querySelector('[data-controller-tab="true"]'));
+
+      if (justPressed('lb') && !inControllerTab) {
         markNavActive();
         optsRef.current.onSwitchTab(-1);
       }
 
-      if (justPressed('rb')) {
+      if (justPressed('rb') && !inControllerTab) {
         markNavActive();
         optsRef.current.onSwitchTab(1);
       }
