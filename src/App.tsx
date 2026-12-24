@@ -167,6 +167,10 @@ export default function App() {
     setDriveError(null);
     try {
       const res = await fetch('/api/drive/folder');
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('Drive API endpoint is unavailable on this host (expected JSON).');
+      }
       const data = (await res.json()) as {
         files?: DriveTrack[];
         error?: string;
