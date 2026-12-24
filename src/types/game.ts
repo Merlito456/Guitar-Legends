@@ -112,6 +112,8 @@ export interface SongBlueprint {
     isChord?: boolean;
     isSustainChange?: boolean;
     sustainChangeKind?: 'slide' | 'bend' | 'swell';
+    isScream?: boolean;
+    screamScore?: number;
     sourceStem?: ChartSourceStem;
   }>;
   // Used for instant Web Audio synth guitar backing tracks

@@ -75,8 +75,15 @@ export default function App() {
   );
   const [completedSongIds, setCompletedSongIds] = useState<string[]>(() => {
     const stored = readStorage<string[]>(STORAGE_KEYS.completedSongs, []);
-    const fromHistory = readStorage<PlayRecord[]>(STORAGE_KEYS.history, []).map((r) => r.songId);
-    return Array.from(new Set([...stored, ...fromHistory]));
+    const allHistory = readStorage<PlayRecord[]>(STORAGE_KEYS.history, []);
+    const passedIds = new Set(
+      allHistory.filter((r) => !r.failed && r.grade !== 'F').map((r) => r.songId)
+    );
+    const failedIds = new Set(
+      allHistory.filter((r) => r.failed || r.grade === 'F').map((r) => r.songId)
+    );
+    const validStored = stored.filter((id) => passedIds.has(id) || !failedIds.has(id));
+    return Array.from(new Set([...validStored, ...passedIds]));
   });
 
   // Shared Google Drive library state (used by Albums & Random Radio)
@@ -273,7 +280,7 @@ export default function App() {
   const handleRecordComplete = useCallback(
     (record: PlayRecord) => {
       setHistory((prev) => [record, ...prev].slice(0, 50));
-      if (record.failed) return;
+      if (record.failed || record.grade === 'F') return;
 
       const completedSong = activeSession?.song;
       const keysToMark = [record.songId];

@@ -69,19 +69,19 @@ const ELECTRIC_PROFILE: InstrumentProfile = {
   fftSize: 512, // At ~16 kHz gives crisp 31.25 Hz bins AND runs 4x faster on mobile!
   hopSec: 0.018,
   minHz: 220, // Eliminates kick drum, floor tom & bass fundamentals completely!
-  maxHz: 4400, // Electric guitar cabinet bite & high lead harmonics (cuts cymbal fizz >4.5kHz)
+  maxHz: 6400, // Electric guitar cabinet bite, pinch harmonics & screaming lead overtones
   timeHalf: 3, // ~126ms horizontal ridge -> demands sustained guitar strings, kills snare clicks
   freqHalf: 4, // ~9-bin vertical slice -> catches snare cracks, hi-hats & cymbal splashes
   percPenalty: 3.6, // Strong drum suppression without mathematically killing real guitar tonality
   minMidi: 40, // E2 (82.4 Hz)
-  maxMidi: 88, // E6 (1318.5 Hz) — full 24-fret solo bend range
+  maxMidi: 96, // C7 (2093 Hz) — full 24-fret solo bends & screaming pinch harmonics
   pitchWindowSec: 0.052,
   pitchSkipSec: 0.024,
   tonalityFloor: 0.2, // Clean harmonic gate that still accepts warm clean & distorted electric tones
   sustainFloorRatio: 0.24, // -12.4 dB relative to post-attack steady ring (amplitude, not broadband!)
   minSustainSec: 0.24,
-  maxSustainSec: 3.2,
-  freqs: buildFreqs(40, 88),
+  maxSustainSec: 5.0,
+  freqs: buildFreqs(40, 96),
   beaterCancel: false,
 };
 
@@ -201,6 +201,7 @@ interface HpssAnalysis {
   harmonicEnergy: Float32Array;
   tonality: Float32Array;
   pitchChangeFlux: Float32Array;
+  screamScore: Float32Array;
 }
 
 /**
@@ -369,10 +370,10 @@ function buildElectricIsolatedSignal(
   // Steep 24 dB/oct high-pass at 220 Hz kills kick, floor tom, and bass fundamentals
   applyBiquadInPlace(out, origRate, 'hp', 220);
   applyBiquadInPlace(out, origRate, 'hp', 220);
-  // Anti-alias low-pass at 4400 Hz before downsampling removes cymbal fizz & sibilance
-  applyBiquadInPlace(out, origRate, 'lp', 4400);
+  // Anti-alias low-pass at 6400 Hz preserves screaming pinch harmonics while staying below 8 kHz Nyquist
+  applyBiquadInPlace(out, origRate, 'lp', 6400);
 
-  // Downsample to ~16 kHz (Nyquist 8 kHz > 4.4 kHz guitar ceiling) for fast mobile execution
+  // Downsample to ~16 kHz (Nyquist 8 kHz > 6.4 kHz guitar ceiling) for fast mobile execution
   const ds = downsampleSignal(out, origRate, 16000);
   return { signal: ds.signal, sampleRate: ds.sampleRate, stereoIsolated };
 }
@@ -515,6 +516,11 @@ async function computeHarmonicInstrumentStem(
   const harmonicFlux = new Float32Array(frameCount);
   const pitchChangeFlux = new Float32Array(frameCount);
   const tonality = new Float32Array(frameCount);
+  const screamScore = new Float32Array(frameCount);
+  const isElectricStem = profile.stem === 'electric';
+  const screamMinBin = Math.max(0, Math.floor(2200 / binHz) - minBin);
+  const screamMaxBin = Math.min(bandBins - 1, Math.ceil(6200 / binHz) - minBin);
+  let maxScreamRaw = 0;
 
   for (let f = 0; f < frameCount; f++) {
     const rowOff = f * bandBins;
@@ -522,11 +528,17 @@ async function computeHarmonicInstrumentStem(
     let sumP = 0;
     let sumMag = 0;
     let logMagSum = 0;
+    let screamPeak = 0;
+    let screamSum = 0;
+    let screamCnt = 0;
 
     for (let b = 0; b < bandBins; b++) {
+      const hz = (minBin + b) * binHz;
+      // Use a shorter horizontal median above 1200 Hz on electric stems so fast bends & wide vibrato survive
+      const tHalf = isElectricStem && hz >= 1200 ? Math.max(1, timeHalf - 1) : timeHalf;
       let tLen = 0;
-      const f0 = Math.max(0, f - timeHalf);
-      const f1 = Math.min(frameCount - 1, f + timeHalf);
+      const f0 = Math.max(0, f - tHalf);
+      const f1 = Math.min(frameCount - 1, f + tHalf);
       for (let tf = f0; tf <= f1; tf++) {
         tScratch[tLen++] = spec[tf * bandBins + b];
       }
@@ -548,6 +560,12 @@ async function computeHarmonicInstrumentStem(
       const hVal = val * maskH;
       hSpec[rowOff + b] = hVal;
 
+      if (isElectricStem && b >= screamMinBin && b <= screamMaxBin) {
+        if (hVal > screamPeak) screamPeak = hVal;
+        screamSum += hVal;
+        screamCnt++;
+      }
+
       // Weight tonality strongly toward harmonic ridges so empty silent bins don't tank tonality!
       sumH += hVal * hVal;
       sumP += val * (1 - maskH) * val * (1 - maskH);
@@ -563,7 +581,7 @@ async function computeHarmonicInstrumentStem(
     // Electric Guitar Speaker-Bite Gate: only applied to primary 'electric' isolation so
     // warm acoustic, nylon, clean & rhythm guitars are captured in 'other-guitar' fallback!
     let guitarMask = 1.0;
-    if (profile.stem === 'electric') {
+    if (isElectricStem) {
       let lowSum = 0;
       let lowCnt = 0;
       let biteSum = 0;
@@ -584,6 +602,16 @@ async function computeHarmonicInstrumentStem(
       const biteRatio = biteAvg / (lowAvg + 1e-5);
       // Still accepts warm clean electric guitar tones while strongly attenuating vocal/bass-only hum!
       guitarMask = Math.max(0.22, Math.min(1.0, (biteRatio - 0.1) / 0.3));
+
+      // Narrowband scream prominence: flat cymbal washes have low peak/mean; pinch harmonics & wails spike sharply
+      const screamMean = screamSum / Math.max(1, screamCnt);
+      const prominence = screamPeak / (screamMean + 1e-4);
+      const sRaw =
+        prominence > 2.8 && screamPeak > 0.14
+          ? screamPeak * Math.min(3.5, (prominence - 2.6) / 1.8) * Math.max(0.25, guitarMask)
+          : 0;
+      screamScore[f] = sRaw;
+      if (sRaw > maxScreamRaw) maxScreamRaw = sRaw;
     }
 
     tonality[f] = Math.max(
@@ -595,6 +623,14 @@ async function computeHarmonicInstrumentStem(
     if (f > 0 && f % 900 === 0) {
       onChunkProgress?.(0.45 + (f / frameCount) * 0.55);
       await yieldFrame();
+    }
+  }
+
+  // Normalize screamScore using a floor so songs without real screaming leads stay low
+  if (isElectricStem && maxScreamRaw > 0) {
+    const screamNorm = Math.max(0.55, maxScreamRaw);
+    for (let f = 0; f < frameCount; f++) {
+      screamScore[f] = Math.min(1, screamScore[f] / screamNorm);
     }
   }
 
@@ -616,6 +652,7 @@ async function computeHarmonicInstrumentStem(
     const curOff = f * bandBins;
     const prevOff = (f - 2) * bandBins;
     const prev1Off = (f - 1) * bandBins;
+    const fScream = isElectricStem ? screamScore[f] : 0;
     let fluxSum = 0;
     let peakJump = 0;
 
@@ -626,9 +663,9 @@ async function computeHarmonicInstrumentStem(
       if (diff > 0) {
         const hz = (minBin + b) * binHz;
         let w = 1.0;
-        if (profile.stem === 'electric') {
-          // Boost electric crunch/riff body (280–2600 Hz) + lead presence (2600–4000 Hz)
-          w = hz >= 280 && hz <= 2600 ? 1.4 : hz > 2600 ? 1.12 : 0.72;
+        if (isElectricStem) {
+          // Boost electric crunch/riff body (280–2600 Hz) and lift high lead (>2600 Hz) only when scream prominence spikes
+          w = hz >= 280 && hz <= 2600 ? 1.4 : hz > 2600 ? 1.18 + fScream * 0.52 : 0.72;
         } else if (profile.stem === 'other-guitar') {
           // Boost warm acoustic/clean guitar fundamentals & string pick harmonics (110–2600 Hz)
           w = hz >= 110 && hz <= 1800 ? 1.38 : hz > 1800 && hz <= 3000 ? 1.12 : 0.76;
@@ -644,9 +681,11 @@ async function computeHarmonicInstrumentStem(
     const tonalGate = tonality[f] >= profile.tonalityFloor ? Math.pow(tonality[f], 1.32) : 0.04;
     // Cancel kick beater spikes on bass onset flux without killing sustained bass notes!
     const beaterPenalty = profile.beaterCancel ? Math.max(0.2, 1 - clickRise[f] * 0.72) : 1;
+    const screamRise = isElectricStem ? Math.max(0, fScream - screamScore[f - 2]) : 0;
+    const screamSpikeBoost = isElectricStem ? fScream * (0.42 + screamRise * 0.9) * 2.1 : 0;
 
     const gFlux = fluxSum * tonalGate * beaterPenalty;
-    const pFlux = (fluxSum * 0.48 + peakJump * 6.2) * tonalGate * beaterPenalty;
+    const pFlux = (fluxSum * 0.48 + peakJump * 6.2 + screamSpikeBoost) * tonalGate * beaterPenalty;
 
     harmonicFlux[f] = gFlux;
     pitchChangeFlux[f] = pFlux;
@@ -667,6 +706,7 @@ async function computeHarmonicInstrumentStem(
     harmonicEnergy,
     tonality,
     pitchChangeFlux,
+    screamScore,
   };
 }
 
@@ -766,9 +806,11 @@ function detectInstrumentPitchMidi(
 /**
  * Stabilizes octave-flip artifacts relative to the local median melody register.
  */
-function stabilizeOctaveJumps(midis: number[]): number[] {
+function stabilizeOctaveJumps(midis: number[], protectedFlags?: boolean[]): number[] {
   const out = midis.slice();
   for (let i = 2; i < out.length; i++) {
+    // Never fold screaming/pinch-harmonic high lead notes back down into the rhythm riff octave
+    if (protectedFlags?.[i]) continue;
     const windowStart = Math.max(0, i - 4);
     const recent = out.slice(windowStart, i).sort((a, b) => a - b);
     const med = recent[Math.floor(recent.length * 0.5)];
@@ -977,6 +1019,7 @@ interface SustainTransition {
 }
 
 const SUSTAIN_SHIFT_DELTAS = [-7, -5, -4, -3, -2, 2, 3, 4, 5, 7];
+const MICRO_BEND_DELTAS = [-1.0, -0.5, 0.5, 1.0];
 
 /**
  * Enhanced pitch-locked sustain tracker that ALSO detects subtle musical changes inside a held note:
@@ -1042,8 +1085,9 @@ function measurePitchLockedSustainWithTransitions(
   const minSnr = profile.mode === 'bass' ? 1.12 : 1.03;
 
   // Segment state for tracking subtle mid-sustain shifts & swells
-  const maxTransitions = 3;
-  const minTransitionCooldown = 0.22;
+  const isElectricStem = profile.stem === 'electric';
+  const maxTransitions = isElectricStem ? 6 : 3;
+  const minTransitionCooldown = isElectricStem ? 0.18 : 0.22;
   const transitions: SustainTransition[] = [];
 
   let segStartSec = onsetSec;
@@ -1075,7 +1119,7 @@ function measurePitchLockedSustainWithTransitions(
   for (let t = onsetSec + profile.pitchSkipSec + hopSec; t <= maxEndSec; t += hopSec) {
     hopIdx++;
     const startIdx = Math.floor(t * sampleRate);
-    const { amp, snr } = measureNoteAmplitudeAndSnr(
+    let { amp, snr } = measureNoteAmplitudeAndSnr(
       mono,
       startIdx,
       windowLen,
@@ -1090,6 +1134,44 @@ function measurePitchLockedSustainWithTransitions(
     const tonalOk = hpss.tonality[frameIdx] >= 0.08;
     const elapsedInSeg = t - segStartSec;
     const timeRemaining = maxEndSec - t;
+
+    // 0. Continuous fractional-MIDI ridge tracking on electric stems so slow bends & wide vibrato stay locked!
+    if (isElectricStem && tonalOk && (amp < emaAmp * 0.9 || snr < 1.25)) {
+      let bestMicroMidi = activeMidi;
+      let bestMicroAmp = amp;
+      let bestMicroSnr = snr;
+      for (let d = 0; d < MICRO_BEND_DELTAS.length; d++) {
+        const candMidi = activeMidi + MICRO_BEND_DELTAS[d];
+        if (candMidi < profile.minMidi || candMidi > profile.maxMidi) continue;
+        const candF0 = 440 * Math.pow(2, (candMidi - 69) / 12);
+        const { amp: mAmp, snr: mSnr } = measureNoteAmplitudeAndSnr(
+          mono,
+          startIdx,
+          windowLen,
+          sampleRate,
+          candF0,
+          windowedBuf,
+          hannBuf,
+          profile.mode
+        );
+        if (
+          mAmp > bestMicroAmp * 1.18 &&
+          mAmp >= Math.max(absAmpFloor * 1.05, emaAmp * 0.42) &&
+          mSnr >= 1.06
+        ) {
+          bestMicroMidi = candMidi;
+          bestMicroAmp = mAmp;
+          bestMicroSnr = mSnr;
+        }
+      }
+      if (bestMicroMidi !== activeMidi) {
+        const glideRatio = bestMicroAmp > amp * 1.32 ? 1.0 : 0.6;
+        activeMidi = activeMidi + (bestMicroMidi - activeMidi) * glideRatio;
+        activeF0 = 440 * Math.pow(2, (activeMidi - 69) / 12);
+        amp = bestMicroAmp;
+        snr = bestMicroSnr;
+      }
+    }
 
     // 1. Probe for subtle mid-sustain pitch change (slide / bend / legato HOPO)
     const canTransition =
@@ -1106,9 +1188,10 @@ function measurePitchLockedSustainWithTransitions(
       let bestCandMidi: number | null = null;
       let bestCandAmp = 0;
       let bestCandSnr = 0;
+      const baseMidi = Math.round(activeMidi);
 
       for (let d = 0; d < SUSTAIN_SHIFT_DELTAS.length; d++) {
-        const candMidi = activeMidi + SUSTAIN_SHIFT_DELTAS[d];
+        const candMidi = baseMidi + SUSTAIN_SHIFT_DELTAS[d];
         if (candMidi < profile.minMidi || candMidi > profile.maxMidi) continue;
         const candF0 = 440 * Math.pow(2, (candMidi - 69) / 12);
         const { amp: cAmp, snr: cSnr } = measureNoteAmplitudeAndSnr(
@@ -1148,7 +1231,7 @@ function measurePitchLockedSustainWithTransitions(
 
         if (pendingShiftCount >= 2) {
           // Confirmed subtle pitch bend / slide!
-          const dist = Math.abs(bestCandMidi - activeMidi);
+          const dist = Math.abs(bestCandMidi - baseMidi);
           const kind: 'slide' | 'bend' = dist <= 3 ? 'bend' : 'slide';
           const prevDur = commitSegmentEnd(pendingShiftTime - 0.02);
           if (transitions.length === 0) rootSustainSec = prevDur;
@@ -1210,7 +1293,7 @@ function measurePitchLockedSustainWithTransitions(
             );
             transitions.push({
               timeSec: Number(swellTime.toFixed(3)),
-              pitchMidi: activeMidi,
+              pitchMidi: Math.round(activeMidi),
               sustainSec: 0,
               kind: 'swell',
               strength: swellStrength,
@@ -1281,17 +1364,19 @@ function pickAdaptiveOnsets(
   const p75 = activeFlux[Math.floor(activeFlux.length * 0.75)] ?? 0.16;
 
   // Dual threshold: multiplicative prominence over local neighborhood + adaptive global floor
-  const localMult = profile.mode === 'bass' ? 1.48 - clampedSens * 0.28 : 1.56 - clampedSens * 0.32;
+  const localMult = profile.mode === 'bass' ? 1.36 - clampedSens * 0.24 : 1.32 - clampedSens * 0.28;
   const thresholdBias =
-    (profile.mode === 'bass' ? 0.21 : 0.23) - clampedSens * 0.1;
+    (profile.mode === 'bass' ? 0.16 : 0.14) - clampedSens * 0.08;
   const globalFloor = Math.max(
-    profile.mode === 'bass' ? 0.14 : 0.16,
-    p50 * (1.28 - clampedSens * 0.35) + p75 * 0.22
+    profile.mode === 'bass' ? 0.11 : 0.1,
+    profile.mode === 'bass'
+      ? p50 * (1.12 - clampedSens * 0.32) + p75 * 0.16
+      : p50 * (1.02 - clampedSens * 0.32) + p75 * 0.14
   );
 
-  // Musical refractory gap (never allows 12 NPS noise bursts!)
-  const minGap = profile.mode === 'bass' ? 0.19 : 0.145;
-  const replaceWindow = minGap * 1.3;
+  // Musical refractory gap (supports crisp 16th-note runs without allowing noise bursts)
+  const minGap = profile.mode === 'bass' ? 0.15 : 0.095;
+  const replaceWindow = minGap * 1.15;
 
   const peaks: Array<{ frameIdx: number; rawTime: number; strength: number }> = [];
 
@@ -1328,11 +1413,11 @@ function pickAdaptiveOnsets(
     peaks.push({ frameIdx: i, rawTime, strength });
   }
 
-  // Sliding 1.0-second density cap: keep only the strongest musical notes per second!
+  // Sliding 1.0-second density cap: generous enough for real solos while blocking runaway noise
   const maxNps =
     profile.mode === 'bass'
-      ? Math.round(3 + clampedSens * 2) // 3–5 bass notes/sec max
-      : Math.round(4 + clampedSens * 2.5); // 4–6 electric notes/sec max
+      ? Math.round(5 + clampedSens * 2) // 5–7 bass notes/sec max
+      : Math.round(7 + clampedSens * 5); // 7–12 electric notes/sec max
 
   const kept: Array<{ frameIdx: number; rawTime: number; strength: number }> = [];
   for (const peak of peaks) {
@@ -1411,6 +1496,8 @@ interface RawStemNote {
   isChord: boolean;
   isSustainChange?: boolean;
   sustainChangeKind?: 'slide' | 'bend' | 'swell';
+  isScream?: boolean;
+  screamScore?: number;
   sourceStem: ChartSourceStem;
 }
 
@@ -1796,7 +1883,7 @@ export async function analyzeLocalGuitarFile(
     stage:
       instrument === 'bass'
         ? 'Tracking sub-semitone bass pitch (B0–B3)'
-        : 'Tracking electric pitch, bends & power chords (E2–E6)',
+        : 'Tracking electric pitch, bends & screams (E2–C7)',
     progress: 0.64,
   });
 
@@ -1811,7 +1898,18 @@ export async function analyzeLocalGuitarFile(
   const rawPitchResults: RawStemNote[] = [];
   const primaryStem: ChartSourceStem = instrument === 'bass' ? 'bass' : 'electric';
 
-  const pitchConfGate = Math.max(0.18, (instrument === 'bass' ? 0.31 : 0.33) - sensitivity * 0.14);
+  const pitchConfGate = Math.max(0.14, (instrument === 'bass' ? 0.28 : 0.27) - sensitivity * 0.13);
+
+  const samplePeakScreamScore = (timeSec: number): number => {
+    if (primaryStem !== 'electric') return 0;
+    const fStart = Math.max(0, Math.floor(timeSec * hpss.fps));
+    const fEnd = Math.min(hpss.frameCount - 1, fStart + Math.ceil(0.18 * hpss.fps));
+    let peak = 0;
+    for (let f = fStart; f <= fEnd; f++) {
+      if (hpss.screamScore[f] > peak) peak = hpss.screamScore[f];
+    }
+    return peak;
+  };
 
   // First pass: detect confident pitched onsets & estimate global per-note noise floor
   const pitchedOnsets: Array<{
@@ -1822,6 +1920,7 @@ export async function analyzeLocalGuitarFile(
     pitchMidi: number;
     isChord: boolean;
     initialAmp: number;
+    screamScore: number;
   }> = [];
 
   for (let c = 0; c < candidateFrames.length; c++) {
@@ -1843,7 +1942,9 @@ export async function analyzeLocalGuitarFile(
       profile
     );
 
-    if (confidence < pitchConfGate && hpss.tonality[cur.frameIdx] < 0.46) {
+    const localScream = samplePeakScreamScore(cur.rawTime);
+
+    if (confidence < pitchConfGate && hpss.tonality[cur.frameIdx] < 0.46 && localScream < 0.55) {
       continue; // Reject unpitched percussive leak!
     }
 
@@ -1864,9 +1965,10 @@ export async function analyzeLocalGuitarFile(
     if (
       prev &&
       prev.pitchMidi === midi &&
-      cur.rawTime - prev.rawTime < 0.28 &&
-      cur.strength < 0.56 &&
-      amp < prev.initialAmp * 1.18
+      cur.rawTime - prev.rawTime < 0.16 &&
+      cur.strength < 0.36 &&
+      localScream < 0.5 &&
+      amp < prev.initialAmp * 1.12
     ) {
       continue;
     }
@@ -1879,6 +1981,7 @@ export async function analyzeLocalGuitarFile(
       pitchMidi: midi,
       isChord,
       initialAmp: amp,
+      screamScore: localScream,
     });
     if (c > 0 && c % 45 === 0) {
       onProgress?.({
@@ -1928,6 +2031,7 @@ export async function analyzeLocalGuitarFile(
         pitchMidi: midi,
         isChord,
         initialAmp: amp,
+        screamScore: 0,
       });
       if (c > 0 && c % 60 === 0) await yieldFrame();
     }
@@ -1955,12 +2059,15 @@ export async function analyzeLocalGuitarFile(
       absAmpFloor
     );
 
+    const isRootScream = primaryStem === 'electric' && cur.screamScore >= 0.42;
     rawPitchResults.push({
       timeSec: cur.snappedTime,
       strength: cur.strength,
       pitchMidi: cur.pitchMidi,
       sustainSec,
-      isChord: cur.isChord,
+      isChord: cur.isChord && !isRootScream,
+      isScream: isRootScream || undefined,
+      screamScore: cur.screamScore > 0.05 ? Number(cur.screamScore.toFixed(3)) : undefined,
       sourceStem: primaryStem,
     });
 
@@ -1969,6 +2076,14 @@ export async function analyzeLocalGuitarFile(
       const snappedTr = beatGridOffsetSec + gridStep * sixteenthDur;
       const trTime = Number(Math.max(cur.snappedTime + 0.12, tr.timeSec * 0.72 + snappedTr * 0.28).toFixed(3));
       if (next && trTime >= next.snappedTime - 0.08) continue;
+      const trScream =
+        primaryStem === 'electric'
+          ? Math.max(
+              samplePeakScreamScore(tr.timeSec),
+              tr.kind === 'bend' || tr.kind === 'slide' ? cur.screamScore * 0.88 : 0
+            )
+          : 0;
+      const isTrScream = primaryStem === 'electric' && trScream >= 0.42;
       rawPitchResults.push({
         timeSec: trTime,
         strength: tr.strength,
@@ -1977,6 +2092,8 @@ export async function analyzeLocalGuitarFile(
         isChord: false,
         isSustainChange: true,
         sustainChangeKind: tr.kind,
+        isScream: isTrScream || undefined,
+        screamScore: trScream > 0.05 ? Number(trScream.toFixed(3)) : undefined,
         sourceStem: primaryStem,
       });
     }
@@ -2093,7 +2210,10 @@ export async function analyzeLocalGuitarFile(
     }
     if (indices.length === 0) continue;
 
-    const stabilized = stabilizeOctaveJumps(indices.map((i) => rawPitchResults[i].pitchMidi));
+    const stabilized = stabilizeOctaveJumps(
+      indices.map((i) => rawPitchResults[i].pitchMidi),
+      indices.map((i) => Boolean(rawPitchResults[i].isScream))
+    );
     for (let k = 0; k < indices.length; k++) {
       rawPitchResults[indices[k]].pitchMidi = stabilized[k];
     }
@@ -2117,6 +2237,8 @@ export async function analyzeLocalGuitarFile(
       isChord: r.isChord || undefined,
       isSustainChange: r.isSustainChange || undefined,
       sustainChangeKind: r.sustainChangeKind,
+      isScream: r.isScream || undefined,
+      screamScore: r.screamScore,
       sourceStem: r.sourceStem,
     };
   });
@@ -2207,6 +2329,7 @@ export async function analyzeLocalGuitarFile(
   const title = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim() || `Local ${label}`;
   const sustainCount = rawOnsets.filter((o) => (o.sustainSec ?? 0) > 0).length;
   const sustainChangeCount = rawOnsets.filter((o) => o.isSustainChange).length;
+  const screamCount = rawOnsets.filter((o) => o.isScream).length;
   const chordCount = rawOnsets.filter((o) => o.isChord).length;
   const electricTotal = rawOnsets.filter((o) => o.sourceStem === 'electric').length;
   const otherTotal = rawOnsets.filter((o) => o.sourceStem === 'other-guitar').length;
@@ -2230,7 +2353,7 @@ export async function analyzeLocalGuitarFile(
         ? 'B0–B3 Bass Bank'
         : fallbackParts.length > 0
         ? 'Electric + Fallback'
-        : 'E2–E6 Electric Bank',
+        : 'E2–C7 Electric Bank',
     guitarTuning: instrument === 'bass' ? 'Bass HPSS 2048' : 'Electric + Auto Fallback',
     guitarStyle:
       instrument === 'bass'
@@ -2244,7 +2367,7 @@ export async function analyzeLocalGuitarFile(
     analysisSummary:
       instrument === 'bass'
         ? `Isolated ${rawOnsets.length} bass notes (${sustainCount} true sustains, ${sustainChangeCount} sustain shifts) using kick-cancelled HPSS & B0–B3 pitch tracking at ${bpm} BPM.`
-        : `Charted ${rawOnsets.length} notes (${electricTotal} electric${fallbackParts.length > 0 ? `, ${fallbackParts.join(', ')} fallback` : ''} · ${chordCount} power chords, ${sustainCount} sustains, ${sustainChangeCount} bends/swells) using ${stereoIsolated ? 'stereo Mid-Side isolation + ' : ''}auto gap detection at ${bpm} BPM.`,
+        : `Charted ${rawOnsets.length} notes (${electricTotal} electric${fallbackParts.length > 0 ? `, ${fallbackParts.join(', ')} fallback` : ''} · ${chordCount} power chords, ${sustainCount} sustains, ${sustainChangeCount} bends/swells${screamCount > 0 ? `, ${screamCount} screams` : ''}) using ${stereoIsolated ? 'stereo Mid-Side isolation + ' : ''}auto gap detection at ${bpm} BPM.`,
     sections,
     localAudioUrl: audioUrl,
     rawOnsets,

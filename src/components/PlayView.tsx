@@ -137,7 +137,7 @@ export function PlayView({
 
       const result = await analyzeLocalGuitarFile(
         file,
-        0.48,
+        0.68,
         (p) => {
           setBusyStatus(p.stage);
           setBusyProgress(p.progress);

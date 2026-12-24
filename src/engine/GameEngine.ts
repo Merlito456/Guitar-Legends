@@ -1,4 +1,4 @@
-import type { ChartNote, CompiledChart, GameHudSnapshot, HitJudgment } from '../types/game';
+import type { ChartNote, CompiledChart, Difficulty, GameHudSnapshot, HitJudgment } from '../types/game';
 import { LANE_META } from '../types/game';
 import { AudioSyncClock } from './AudioSyncClock';
 import { synthAudio } from './synthAudio';
@@ -70,6 +70,61 @@ const RING_POOL_SIZE = 20;
 
 const LANE_DARK_SHADE = ['#0B5E2E', '#7A1616', '#8C5205', '#173A85', '#4C1D95'];
 const LANE_LIGHT_TINT = ['#86EFAC', '#FCA5A5', '#FDE68A', '#93C5FD', '#D8B4FE'];
+
+const DIFFICULTY_TUNING: Record<
+  Difficulty,
+  {
+    perfectWindow: number;
+    greatWindow: number;
+    goodWindow: number;
+    missThreshold: number;
+    speedMult: number;
+    missDrain: number;
+    ghostDrain: number;
+    hitRecoverMult: number;
+  }
+> = {
+  easy: {
+    perfectWindow: 0.078,
+    greatWindow: 0.138,
+    goodWindow: 0.195,
+    missThreshold: 0.215,
+    speedMult: 0.84,
+    missDrain: 2.8,
+    ghostDrain: 1.2,
+    hitRecoverMult: 1.25,
+  },
+  medium: {
+    perfectWindow: 0.066,
+    greatWindow: 0.12,
+    goodWindow: 0.17,
+    missThreshold: 0.19,
+    speedMult: 0.96,
+    missDrain: 3.8,
+    ghostDrain: 1.8,
+    hitRecoverMult: 1.1,
+  },
+  hard: {
+    perfectWindow: 0.056,
+    greatWindow: 0.104,
+    goodWindow: 0.15,
+    missThreshold: 0.17,
+    speedMult: 1.08,
+    missDrain: 4.8,
+    ghostDrain: 2.4,
+    hitRecoverMult: 1.0,
+  },
+  expert: {
+    perfectWindow: 0.046,
+    greatWindow: 0.088,
+    goodWindow: 0.132,
+    missThreshold: 0.152,
+    speedMult: 1.2,
+    missDrain: 5.8,
+    ghostDrain: 3.0,
+    hitRecoverMult: 0.9,
+  },
+};
 
 export class GuitarGameEngine {
   private canvas: HTMLCanvasElement;
@@ -156,11 +211,15 @@ export class GuitarGameEngine {
   private wasInDanger = false;
   private lastCheerMilestone = 0;
 
-  // Hit windows (sec)
-  private perfectWindow = 0.058;
-  private greatWindow = 0.108;
-  private goodWindow = 0.155;
-  private missThreshold = 0.175;
+  // Hit windows & difficulty tuning
+  private perfectWindow = 0.056;
+  private greatWindow = 0.104;
+  private goodWindow = 0.15;
+  private missThreshold = 0.17;
+  private difficultySpeedMult = 1.0;
+  private missDrain = 4.8;
+  private ghostDrain = 2.4;
+  private hitRecoverMult = 1.0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -194,17 +253,15 @@ export class GuitarGameEngine {
     this.hitSoundEnabled = options.hitSoundEnabled;
     this.fpsTargetIntervalMs = options.fpsMode === '60' ? 1000 / 60 : 0;
 
-    if (chart.difficulty === 'easy') {
-      this.perfectWindow = 0.072;
-      this.greatWindow = 0.128;
-      this.goodWindow = 0.18;
-      this.missThreshold = 0.2;
-    } else if (chart.difficulty === 'medium') {
-      this.perfectWindow = 0.064;
-      this.greatWindow = 0.116;
-      this.goodWindow = 0.165;
-      this.missThreshold = 0.185;
-    }
+    const tuning = DIFFICULTY_TUNING[chart.difficulty];
+    this.perfectWindow = tuning.perfectWindow;
+    this.greatWindow = tuning.greatWindow;
+    this.goodWindow = tuning.goodWindow;
+    this.missThreshold = tuning.missThreshold;
+    this.difficultySpeedMult = tuning.speedMult;
+    this.missDrain = tuning.missDrain;
+    this.ghostDrain = tuning.ghostDrain;
+    this.hitRecoverMult = tuning.hitRecoverMult;
 
     this.lanePressed = new Array(chart.laneCount).fill(false);
     this.laneFlash = new Array(chart.laneCount).fill(0);
@@ -550,17 +607,26 @@ export class GuitarGameEngine {
         judgment = 'PERFECT';
         basePoints = 100;
         this.perfectCount++;
-        this.rockMeter = Math.min(100, this.rockMeter + (this.overdriveActive ? 3.7 : 2.5));
+        this.rockMeter = Math.min(
+          100,
+          this.rockMeter + (this.overdriveActive ? 3.7 : 2.5) * this.hitRecoverMult
+        );
         this.overdrive = Math.min(100, this.overdrive + (this.overdriveActive ? 0 : 6.5));
       } else if (bestAbsDiff <= this.greatWindow) {
         judgment = 'GREAT';
         basePoints = 75;
         this.greatCount++;
-        this.rockMeter = Math.min(100, this.rockMeter + (this.overdriveActive ? 2.4 : 1.6));
+        this.rockMeter = Math.min(
+          100,
+          this.rockMeter + (this.overdriveActive ? 2.4 : 1.6) * this.hitRecoverMult
+        );
         this.overdrive = Math.min(100, this.overdrive + (this.overdriveActive ? 0 : 4.0));
       } else {
         this.goodCount++;
-        this.rockMeter = Math.min(100, this.rockMeter + (this.overdriveActive ? 1.0 : 0.6));
+        this.rockMeter = Math.min(
+          100,
+          this.rockMeter + (this.overdriveActive ? 1.0 : 0.6) * this.hitRecoverMult
+        );
         this.overdrive = Math.min(100, this.overdrive + (this.overdriveActive ? 0 : 1.5));
       }
 
@@ -633,23 +699,50 @@ export class GuitarGameEngine {
     }
   }
 
+  private finishHoldingNote(note: ChartNote, songTime: number, released: boolean) {
+    const endSec = note.timeSec + note.durationSec;
+    const heldSec = Math.max(0, songTime - note.timeSec);
+    // Find the next note on the highway to give a little extra grace when transitioning between notes
+    let hasCloseNextNote = false;
+    for (let i = this.searchStartIdx; i < this.chart.notes.length; i++) {
+      const cand = this.chart.notes[i];
+      if (cand.timeSec <= note.timeSec + 0.02) continue;
+      hasCloseNextNote = cand.timeSec - endSec <= 0.35;
+      break;
+    }
+    const baseTailGrace = Math.min(0.28, Math.max(0.2, note.durationSec * 0.28));
+    const tailGraceSec = hasCloseNextNote ? Math.max(baseTailGrace, 0.34) : baseTailGrace;
+    const minHoldSec = Math.min(0.18, note.durationSec * 0.45);
+    const completionCutSec = Math.max(note.timeSec + minHoldSec, endSec - tailGraceSec);
+    const completed = !released || (heldSec >= minHoldSec && songTime >= completionCutSec);
+    note.state = 'hit';
+    if (completed) {
+      note.sustainProgress = 1;
+    } else if (this.phase === 'playing') {
+      // Silently mute the guitar stem until the next right note (no mistake screech/SFX)
+      synthAudio.setGuitarMuted(true);
+    }
+  }
+
   public releaseLane(lane: number) {
     if (lane < 0 || lane >= this.chart.laneCount) return;
     if (!this.lanePressed[lane]) return;
     this.lanePressed[lane] = false;
     this.callbacks.onActiveLanesChange?.(this.lanePressed.slice());
 
+    const songTime = this.clock.getRawTime();
     for (let i = this.searchStartIdx; i < this.chart.notes.length; i++) {
       const note = this.chart.notes[i];
       if (note.state === 'holding' && note.lane === lane) {
-        note.state = 'hit';
+        this.finishHoldingNote(note, songTime, true);
       }
-      if (note.timeSec > this.clock.getRawTime() + 2) break;
+      if (note.timeSec > songTime + 2) break;
     }
   }
 
   public releaseAllLanes() {
     let changed = false;
+    const songTime = this.clock.getRawTime();
     for (let i = 0; i < this.chart.laneCount; i++) {
       if (this.lanePressed[i]) {
         this.lanePressed[i] = false;
@@ -657,6 +750,15 @@ export class GuitarGameEngine {
       }
     }
     if (changed) {
+      if (this.phase === 'playing') {
+        for (let i = this.searchStartIdx; i < this.chart.notes.length; i++) {
+          const note = this.chart.notes[i];
+          if (note.state === 'holding') {
+            this.finishHoldingNote(note, songTime, true);
+          }
+          if (note.timeSec > songTime + 2) break;
+        }
+      }
       this.callbacks.onActiveLanesChange?.(this.lanePressed.slice());
     }
   }
@@ -664,9 +766,9 @@ export class GuitarGameEngine {
   private registerMiss(lane: number, ghostTap = false) {
     if (!ghostTap) {
       this.missCount++;
-      this.rockMeter = Math.max(0, this.rockMeter - 4.6);
+      this.rockMeter = Math.max(0, this.rockMeter - this.missDrain);
     } else {
-      this.rockMeter = Math.max(0, this.rockMeter - 2.2);
+      this.rockMeter = Math.max(0, this.rockMeter - this.ghostDrain);
     }
     this.combo = 0;
     this.multiplier = 1;
@@ -933,8 +1035,10 @@ export class GuitarGameEngine {
         }
         if (note.state === 'holding') {
           const endSec = note.timeSec + note.durationSec;
-          if (songTime >= endSec || !this.lanePressed[note.lane]) {
-            note.state = 'hit';
+          if (songTime >= endSec) {
+            this.finishHoldingNote(note, songTime, false);
+          } else if (!this.lanePressed[note.lane]) {
+            this.finishHoldingNote(note, songTime, true);
           } else {
             note.sustainProgress = Math.max(0, Math.min(1, (songTime - note.timeSec) / note.durationSec));
             this.score += dt * (120 + this.whammyAmount * 50) * (this.overdriveActive ? 2 : 1);
@@ -1024,7 +1128,10 @@ export class GuitarGameEngine {
 
     const bpm = Number.isFinite(this.chart.bpm) && this.chart.bpm > 0 ? this.chart.bpm : 120;
     const tempoScale = Math.max(0.68, Math.min(1.6, bpm / 120));
-    const lookAheadSec = Math.max(0.85, Math.min(3.4, 2.08 / (this.highwaySpeed * tempoScale)));
+    const lookAheadSec = Math.max(
+      0.78,
+      Math.min(3.6, 2.08 / (this.highwaySpeed * tempoScale * this.difficultySpeedMult))
+    );
     const laneCount = this.chart.laneCount;
     const topBounds = this.getHighwayBoundsAtProgress(0);
     const botBounds = this.getHighwayBoundsAtProgress(1.18);

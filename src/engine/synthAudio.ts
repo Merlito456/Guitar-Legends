@@ -14,8 +14,11 @@ class SynthAudioEngine {
 
   private masterGain: GainNode | null = null;
   private limiter: DynamicsCompressorNode | null = null;
+  // Separate backing bus (vocals, drums, bass, cymbals) so muting the guitar never pumps other instruments
+  private backingBus: GainNode | null = null;
+  private guitarLimiter: DynamicsCompressorNode | null = null;
 
-  // Separate synth buses so guitar drops out cleanly on mistake while drums hold tempo
+  // Separate synth buses so guitar drops out cleanly on mistake while drums hold constant volume
   private drumsGain: GainNode | null = null;
   private synthGuitarGain: GainNode | null = null;
   private synthGuitarEq: BiquadFilterNode | null = null;
@@ -24,7 +27,6 @@ class SynthAudioEngine {
   private mediaSources = new WeakMap<HTMLAudioElement, MediaElementAudioSourceNode>();
   private activeMediaEl: HTMLAudioElement | null = null;
   private mediaGuitarGain: GainNode | null = null;
-  private mediaMidGuitarEq: BiquadFilterNode | null = null;
   private mediaNodes: AudioNode[] = [];
 
   private guitarMuted = false;
@@ -38,10 +40,8 @@ class SynthAudioEngine {
   private sessionPreset: 'drive' | 'metal' | 'indie' = 'drive';
   private pausedOffsetSec = 0;
 
-  private readonly MEDIA_GUITAR_BOOST = 2.15;
-  private readonly SYNTH_GUITAR_BOOST = 1.45;
-  private readonly MID_GUITAR_NORMAL_DB = 2.2;
-  private readonly MID_GUITAR_MUTED_DB = -6.5;
+  private readonly MEDIA_GUITAR_BOOST = 1.85;
+  private readonly SYNTH_GUITAR_BOOST = 1.25;
 
   public ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -52,35 +52,49 @@ class SynthAudioEngine {
       if (!AC) return null;
       this.ctx = new AC();
 
-      // Soft broadcast limiter so boosted isolated guitars feel loud & full without clipping
+      // Transparent peak-safety ceiling only (high threshold so guitar mute/unmute never pumps vocals or drums)
       this.limiter = this.ctx.createDynamicsCompressor();
-      this.limiter.threshold.value = -7;
-      this.limiter.knee.value = 12;
-      this.limiter.ratio.value = 6;
-      this.limiter.attack.value = 0.004;
-      this.limiter.release.value = 0.14;
+      this.limiter.threshold.value = -1.5;
+      this.limiter.knee.value = 6;
+      this.limiter.ratio.value = 12;
+      this.limiter.attack.value = 0.002;
+      this.limiter.release.value = 0.08;
 
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = 1.05;
+      this.masterGain.gain.value = 1.0;
 
       this.limiter.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
 
+      // Backing bus stays completely untouched by guitar compression or muting
+      this.backingBus = this.ctx.createGain();
+      this.backingBus.gain.value = 0.9;
+      this.backingBus.connect(this.limiter);
+
+      // Dedicated guitar dynamics stage placed BEFORE the mute gain so muting causes zero pumping on other stems
+      this.guitarLimiter = this.ctx.createDynamicsCompressor();
+      this.guitarLimiter.threshold.value = -9;
+      this.guitarLimiter.knee.value = 10;
+      this.guitarLimiter.ratio.value = 5;
+      this.guitarLimiter.attack.value = 0.004;
+      this.guitarLimiter.release.value = 0.14;
+
       this.drumsGain = this.ctx.createGain();
       this.drumsGain.gain.value = 0.85;
-      this.drumsGain.connect(this.limiter);
+      this.drumsGain.connect(this.backingBus);
 
       // Presence boost EQ for synthesized guitar bus
       this.synthGuitarEq = this.ctx.createBiquadFilter();
       this.synthGuitarEq.type = 'peaking';
       this.synthGuitarEq.frequency.value = 1850;
       this.synthGuitarEq.Q.value = 0.9;
-      this.synthGuitarEq.gain.value = 5.0;
+      this.synthGuitarEq.gain.value = 4.2;
 
       this.synthGuitarGain = this.ctx.createGain();
       this.synthGuitarGain.gain.value = this.SYNTH_GUITAR_BOOST;
 
-      this.synthGuitarEq.connect(this.synthGuitarGain);
+      this.synthGuitarEq.connect(this.guitarLimiter);
+      this.guitarLimiter.connect(this.synthGuitarGain);
       this.synthGuitarGain.connect(this.limiter);
 
       this.distCurve = this.makeDistortionCurve(90);
@@ -115,7 +129,7 @@ class SynthAudioEngine {
    */
   public attachTrackAudio(el: HTMLAudioElement) {
     const ctx = this.ensureContext();
-    if (!ctx || !this.limiter) return;
+    if (!ctx || !this.limiter || !this.backingBus) return;
     if (this.activeMediaEl === el && this.mediaGuitarGain) {
       this.setGuitarMuted(false);
       return;
@@ -140,7 +154,7 @@ class SynthAudioEngine {
     source.connect(splitter);
     created.push(splitter);
 
-    // --- Branch 1: Full-Range Center / Mid (vocals, kick, snare, bass, cymbals — NEVER muted) ---
+    // --- Branch 1: Full-Range Center / Mid (vocals, kick, snare, bass — constant exact volume) ---
     const lMid = ctx.createGain();
     const rMid = ctx.createGain();
     lMid.gain.value = 0.5;
@@ -149,24 +163,16 @@ class SynthAudioEngine {
     const midSum = ctx.createGain();
     midSum.gain.value = 1.0;
 
-    // Surgical peaking EQ at core guitar bite frequency (boosted when hitting, dipped when missed)
-    const midGuitarEq = ctx.createBiquadFilter();
-    midGuitarEq.type = 'peaking';
-    midGuitarEq.frequency.value = 1650;
-    midGuitarEq.Q.value = 1.1;
-    midGuitarEq.gain.value = this.MID_GUITAR_NORMAL_DB;
-
     const midMerger = ctx.createChannelMerger(2);
 
     splitter.connect(lMid, 0);
     splitter.connect(rMid, 1);
     lMid.connect(midSum);
     rMid.connect(midSum);
-    midSum.connect(midGuitarEq);
-    midGuitarEq.connect(midMerger, 0, 0);
-    midGuitarEq.connect(midMerger, 0, 1);
-    midMerger.connect(this.limiter);
-    created.push(lMid, rMid, midSum, midGuitarEq, midMerger);
+    midSum.connect(midMerger, 0, 0);
+    midSum.connect(midMerger, 0, 1);
+    midMerger.connect(this.backingBus);
+    created.push(lMid, rMid, midSum, midMerger);
 
     // --- Stereo Side extraction: S_L = 0.5*(L - R), S_R = 0.5*(R - L) ---
     const sideMerger = ctx.createChannelMerger(2);
@@ -190,25 +196,25 @@ class SynthAudioEngine {
     lNeg.connect(sideMerger, 0, 1);
     created.push(sideMerger, lPos, rNeg, rPos, lNeg);
 
-    // --- Branch 2A: Stereo Sub (< 195 Hz) — Bass stays full at all times ---
+    // --- Branch 2A: Stereo Sub (< 195 Hz) — Bass stays at exact volume at all times ---
     const sideSubLp = ctx.createBiquadFilter();
     sideSubLp.type = 'lowpass';
     sideSubLp.frequency.value = 195;
     sideSubLp.Q.value = 0.7;
     sideMerger.connect(sideSubLp);
-    sideSubLp.connect(this.limiter);
+    sideSubLp.connect(this.backingBus);
     created.push(sideSubLp);
 
-    // --- Branch 2B: Stereo Air (> 4.6 kHz) — Cymbals & hi-hats stay full at all times ---
+    // --- Branch 2B: Stereo Air (> 4.6 kHz) — Cymbals & hi-hats stay at exact volume at all times ---
     const sideAirHp = ctx.createBiquadFilter();
     sideAirHp.type = 'highpass';
     sideAirHp.frequency.value = 4600;
     sideAirHp.Q.value = 0.7;
     sideMerger.connect(sideAirHp);
-    sideAirHp.connect(this.limiter);
+    sideAirHp.connect(this.backingBus);
     created.push(sideAirHp);
 
-    // --- Branch 2C: Isolated & Boosted Guitar Stem (195 Hz - 4.6 kHz Side) — Muted on mistake ---
+    // --- Branch 2C: Isolated & Boosted Guitar Stem (195 Hz - 4.6 kHz Side) — Independently limited & muted on mistake ---
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass';
     hp.frequency.value = 195;
@@ -223,13 +229,20 @@ class SynthAudioEngine {
     presence.type = 'peaking';
     presence.frequency.value = 1500;
     presence.Q.value = 0.85;
-    presence.gain.value = 5.0;
+    presence.gain.value = 4.2;
 
     const bite = ctx.createBiquadFilter();
     bite.type = 'peaking';
     bite.frequency.value = 2850;
     bite.Q.value = 1.1;
-    bite.gain.value = 3.6;
+    bite.gain.value = 3.0;
+
+    const mediaGuitarComp = ctx.createDynamicsCompressor();
+    mediaGuitarComp.threshold.value = -10;
+    mediaGuitarComp.knee.value = 10;
+    mediaGuitarComp.ratio.value = 4.5;
+    mediaGuitarComp.attack.value = 0.004;
+    mediaGuitarComp.release.value = 0.14;
 
     const guitarOut = ctx.createGain();
     guitarOut.gain.value = this.MEDIA_GUITAR_BOOST;
@@ -238,14 +251,14 @@ class SynthAudioEngine {
     hp.connect(lp);
     lp.connect(presence);
     presence.connect(bite);
-    bite.connect(guitarOut);
+    bite.connect(mediaGuitarComp);
+    mediaGuitarComp.connect(guitarOut);
     guitarOut.connect(this.limiter);
 
-    created.push(hp, lp, presence, bite, guitarOut);
+    created.push(hp, lp, presence, bite, mediaGuitarComp, guitarOut);
 
     this.activeMediaEl = el;
     this.mediaGuitarGain = guitarOut;
-    this.mediaMidGuitarEq = midGuitarEq;
     this.mediaNodes = created;
     this.guitarMuted = false;
   }
@@ -270,7 +283,6 @@ class SynthAudioEngine {
     }
     this.mediaNodes = [];
     this.mediaGuitarGain = null;
-    this.mediaMidGuitarEq = null;
     this.activeMediaEl = null;
     this.guitarMuted = false;
   }
@@ -289,14 +301,6 @@ class SynthAudioEngine {
       this.mediaGuitarGain.gain.cancelScheduledValues(now);
       this.mediaGuitarGain.gain.setTargetAtTime(
         muted ? 0.0001 : this.MEDIA_GUITAR_BOOST,
-        now,
-        tc
-      );
-    }
-    if (this.mediaMidGuitarEq) {
-      this.mediaMidGuitarEq.gain.cancelScheduledValues(now);
-      this.mediaMidGuitarEq.gain.setTargetAtTime(
-        muted ? this.MID_GUITAR_MUTED_DB : this.MID_GUITAR_NORMAL_DB,
         now,
         tc
       );

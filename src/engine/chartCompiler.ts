@@ -30,35 +30,104 @@ interface LevelParams {
 const LEVEL_PARAMS: Record<Difficulty, LevelParams> = {
   easy: {
     subdivision: 1,
-    densityScale: 0.5,
+    densityScale: 0.62,
     chordChance: 0.0,
-    sustainChance: 0.36,
+    sustainChance: 0.32,
     hopoChance: 0.0,
-    minGapSec: 0.42,
+    minGapSec: 0.36,
   },
   medium: {
     subdivision: 2,
-    densityScale: 0.72,
-    chordChance: 0.12,
-    sustainChance: 0.25,
-    hopoChance: 0.1,
-    minGapSec: 0.28,
+    densityScale: 0.86,
+    chordChance: 0.18,
+    sustainChance: 0.22,
+    hopoChance: 0.16,
+    minGapSec: 0.22,
   },
   hard: {
     subdivision: 2,
-    densityScale: 0.92,
-    chordChance: 0.22,
-    sustainChance: 0.18,
-    hopoChance: 0.24,
-    minGapSec: 0.19,
+    densityScale: 1.08,
+    chordChance: 0.3,
+    sustainChance: 0.16,
+    hopoChance: 0.32,
+    minGapSec: 0.14,
   },
   expert: {
     subdivision: 4,
-    densityScale: 1.15,
-    chordChance: 0.26,
-    sustainChance: 0.14,
-    hopoChance: 0.36,
-    minGapSec: 0.135,
+    densityScale: 1.45,
+    chordChance: 0.38,
+    sustainChance: 0.12,
+    hopoChance: 0.52,
+    minGapSec: 0.085,
+  },
+};
+
+interface LocalDifficultyProfile {
+  minGapSec: number;
+  maxNps: number;
+  strengthFloor: number;
+  strengthQuantile: number;
+  chordKeepRatio: number;
+  chordMinGapSec: number;
+  allowSustainChanges: 'none' | 'major' | 'most' | 'all';
+  screamMode: 'none' | 'peak' | 'strong' | 'all';
+  maxFastLaneJump: number;
+  fastJumpGapSec: number;
+  hopoMaxGapSec: number;
+}
+
+const LOCAL_DIFFICULTY_PROFILE: Record<Difficulty, LocalDifficultyProfile> = {
+  easy: {
+    minGapSec: 0.36,
+    maxNps: 2.8,
+    strengthFloor: 0.22,
+    strengthQuantile: 0.38,
+    chordKeepRatio: 0,
+    chordMinGapSec: 999,
+    allowSustainChanges: 'none',
+    screamMode: 'none',
+    maxFastLaneJump: 1,
+    fastJumpGapSec: 0.55,
+    hopoMaxGapSec: 0,
+  },
+  medium: {
+    minGapSec: 0.22,
+    maxNps: 4.5,
+    strengthFloor: 0.16,
+    strengthQuantile: 0.2,
+    chordKeepRatio: 0.45,
+    chordMinGapSec: 0.48,
+    allowSustainChanges: 'major',
+    screamMode: 'peak',
+    maxFastLaneJump: 2,
+    fastJumpGapSec: 0.32,
+    hopoMaxGapSec: 0.18,
+  },
+  hard: {
+    minGapSec: 0.14,
+    maxNps: 7.0,
+    strengthFloor: 0.12,
+    strengthQuantile: 0.05,
+    chordKeepRatio: 0.8,
+    chordMinGapSec: 0.28,
+    allowSustainChanges: 'most',
+    screamMode: 'strong',
+    maxFastLaneJump: 4,
+    fastJumpGapSec: 0,
+    hopoMaxGapSec: 0.23,
+  },
+  expert: {
+    minGapSec: 0.085,
+    maxNps: 11.0,
+    strengthFloor: 0.08,
+    strengthQuantile: 0,
+    chordKeepRatio: 1.0,
+    chordMinGapSec: 0.16,
+    allowSustainChanges: 'all',
+    screamMode: 'all',
+    maxFastLaneJump: 4,
+    fastJumpGapSec: 0,
+    hopoMaxGapSec: 0.26,
   },
 };
 
@@ -77,16 +146,46 @@ function compileFromLocalOnsets(
   difficulty: Difficulty,
   laneCount: LaneCount
 ): CompiledChart {
-  const params = LEVEL_PARAMS[difficulty];
+  const profile = LOCAL_DIFFICULTY_PROFILE[difficulty];
   const onsets = song.rawOnsets ?? [];
   const notes: ChartNote[] = [];
   let noteId = 1;
   let chordGroupId = 1;
   let lastTime = -10;
+  let lastChordTime = -10;
   let prevLane = 0;
+  const recentEventTimes: number[] = [];
 
+  // Adaptive strength quantile so compressed/loud AND quiet/dynamic tracks both produce
+  // genuinely distinct Easy / Medium / Hard / Expert note densities!
+  const primaryStrengths = onsets
+    .filter((o) => !o.isSustainChange)
+    .map((o) => o.strength)
+    .sort((a, b) => a - b);
+  const quantile = (q: number, fallback: number): number => {
+    if (primaryStrengths.length === 0) return fallback;
+    const idx = Math.max(0, Math.min(primaryStrengths.length - 1, Math.floor((primaryStrengths.length - 1) * q)));
+    return primaryStrengths[idx];
+  };
   const strengthThreshold =
-    difficulty === 'easy' ? 0.58 : difficulty === 'medium' ? 0.44 : difficulty === 'hard' ? 0.3 : 0.18;
+    profile.strengthQuantile <= 0
+      ? profile.strengthFloor
+      : Math.max(profile.strengthFloor, quantile(profile.strengthQuantile, profile.strengthFloor));
+  const chordStrengthCutoff =
+    profile.chordKeepRatio >= 1
+      ? 0
+      : profile.chordKeepRatio >= 0.7
+      ? quantile(0.3, 0.25)
+      : quantile(0.65, 0.55);
+
+  const beatDur = 60 / Math.max(55, Math.min(230, song.bpm || 120));
+  const gridOrigin = Number.isFinite(song.beatGridOffsetSec)
+    ? song.beatGridOffsetSec!
+    : song.firstGuitarBeatSec;
+  const isNearBeat = (timeSec: number, tol = 0.085): boolean => {
+    const phase = Math.abs((timeSec - gridOrigin) / beatDur - Math.round((timeSec - gridOrigin) / beatDur));
+    return phase * beatDur <= tol;
+  };
 
   // Pre-build section- and stem-relative rank-based pitch maps so tight verse riffs never collapse onto lane 0
   // AND bass fallback notes (MIDI 28–48) map across the full fretboard instead of crowding lane 0!
@@ -94,18 +193,35 @@ function compileFromLocalOnsets(
   const sectionCounts = Math.max(1, song.sections.length);
   const defaultStem = song.instrument === 'bass' ? 'bass' : 'electric';
 
+  const isOnsetEligible = (o: NonNullable<SongBlueprint['rawOnsets']>[number]): boolean => {
+    const isScream = Boolean(o.isScream);
+    const screamScore = o.screamScore ?? 0;
+    if (o.isSustainChange) {
+      if (profile.allowSustainChanges === 'none') return false;
+      if (profile.allowSustainChanges === 'major') {
+        return (
+          (o.sustainChangeKind !== 'swell' && o.strength >= 0.44) ||
+          (isScream && screamScore >= 0.68)
+        );
+      }
+      if (profile.allowSustainChanges === 'most') {
+        return !(o.sustainChangeKind === 'swell' && o.strength < 0.34) || isScream;
+      }
+      return true;
+    }
+    if (profile.screamMode === 'all' && isScream && o.strength >= 0.14) return true;
+    if (profile.screamMode === 'strong' && isScream && screamScore >= 0.48 && o.strength >= 0.16) return true;
+    if (profile.screamMode === 'peak' && isScream && screamScore >= 0.68 && o.strength >= 0.22) return true;
+    return o.strength >= strengthThreshold;
+  };
+
   for (let sIdx = 0; sIdx < sectionCounts; sIdx++) {
     const sec = song.sections[sIdx];
     const stemMidis = new Map<string, number[]>();
 
     for (const o of onsets) {
-      const eligible = o.isSustainChange
-        ? difficulty !== 'easy' &&
-          !(difficulty === 'medium' && (o.sustainChangeKind === 'swell' || o.strength < 0.42)) &&
-          !(difficulty === 'hard' && o.sustainChangeKind === 'swell' && o.strength < 0.34)
-        : o.strength >= strengthThreshold;
       if (
-        !eligible ||
+        !isOnsetEligible(o) ||
         typeof o.pitchMidi !== 'number' ||
         (sec && !(o.timeSec >= sec.startSec && o.timeSec < sec.endSec))
       ) {
@@ -140,29 +256,31 @@ function compileFromLocalOnsets(
   for (let i = 0; i < onsets.length; i++) {
     const o = onsets[i];
     const isSustainChange = Boolean(o.isSustainChange);
+    const isBassNote = song.instrument === 'bass' || o.sourceStem === 'bass';
+    const isScream = Boolean(o.isScream) && !isBassNote;
 
-    // Difficulty-aware handling of subtle mid-sustain bends/slides/swells:
-    // - Easy skips sustain transitions and extends the previous hold seamlessly
-    // - Medium keeps clear pitch bends/slides and skips subtle swells
-    // - Hard & Expert chart bends, slides, and subtle swells as legato HOPO chains
-    const skipForDifficulty = isSustainChange
-      ? difficulty === 'easy' ||
-        (difficulty === 'medium' && (o.sustainChangeKind === 'swell' || o.strength < 0.42)) ||
-        (difficulty === 'hard' && o.sustainChangeKind === 'swell' && o.strength < 0.34)
-      : o.strength < strengthThreshold;
-
+    const skipForDifficulty = !isOnsetEligible(o);
     const effectiveMinGap = isSustainChange
-      ? Math.max(0.12, params.minGapSec * 0.88)
-      : params.minGapSec;
+      ? Math.max(0.12, profile.minGapSec * 0.88)
+      : profile.minGapSec;
 
-    if (skipForDifficulty || o.timeSec - lastTime < effectiveMinGap) {
+    // Sliding 1.0-second density cap guarantees Easy/Medium never burst into Hard/Expert streams
+    while (recentEventTimes.length > 0 && o.timeSec - recentEventTimes[0] > 1.0) {
+      recentEventTimes.shift();
+    }
+    const softNpsCap = isScream && (difficulty === 'hard' || difficulty === 'expert')
+      ? profile.maxNps + 1
+      : profile.maxNps;
+    const exceedsNpsCap = recentEventTimes.length >= softNpsCap;
+
+    if (skipForDifficulty || exceedsNpsCap || o.timeSec - lastTime < effectiveMinGap) {
       // If a subtle sustain transition is skipped, bridge the parent sustain cleanly across it
       if (isSustainChange && notes.length > 0) {
         const prevNote = notes[notes.length - 1];
         if (prevNote.durationSec > 0 && o.timeSec >= prevNote.timeSec) {
           const extendedEnd = o.timeSec + Math.max(0.08, Number(o.sustainSec ?? 0));
           const extendedDur = extendedEnd - prevNote.timeSec;
-          if (extendedDur > prevNote.durationSec && extendedDur <= 3.6) {
+          if (extendedDur > prevNote.durationSec && extendedDur <= 5.4) {
             prevNote.durationSec = Number(extendedDur.toFixed(3));
           }
         }
@@ -178,20 +296,41 @@ function compileFromLocalOnsets(
     const safeSecIdx = Math.max(0, secIdx);
     const stemKey = o.sourceStem ?? defaultStem;
     const secMap = sectionPitchMaps.get(`${safeSecIdx}:${stemKey}`);
-    const lane =
+    const baseLane =
       typeof o.pitchMidi === 'number' && secMap?.has(o.pitchMidi)
         ? secMap.get(o.pitchMidi)!
         : Math.min(laneCount - 1, Math.max(0, Math.floor(o.brightness * laneCount)));
 
+    let lane =
+      isScream && laneCount >= 4 && difficulty !== 'easy'
+        ? (o.screamScore ?? 0.5) >= 0.72
+          ? laneCount - 1
+          : Math.max(baseLane, laneCount - 2)
+        : baseLane;
+
+    // Ergonomic lane-jump smoothing on Easy & Medium so fast passages feel playable without harsh leaps
+    if (
+      notes.length > 0 &&
+      !isScream &&
+      profile.maxFastLaneJump < laneCount - 1 &&
+      o.timeSec - lastTime < profile.fastJumpGapSec
+    ) {
+      const diff = lane - prevLane;
+      if (Math.abs(diff) > profile.maxFastLaneJump) {
+        lane = prevLane + Math.sign(diff) * profile.maxFastLaneJump;
+      }
+      lane = Math.max(0, Math.min(laneCount - 1, lane));
+    }
+
     // Use TRUE measured pitch-locked sustain duration (clipped later against the next EMITTED note!)
-    const isBassNote = song.instrument === 'bass' || o.sourceStem === 'bass';
     const measuredSustain = Number(o.sustainSec ?? 0);
-    const minSustain = isBassNote ? 0.24 : 0.22;
+    const minSustain = isBassNote ? 0.24 : difficulty === 'easy' ? 0.2 : 0.22;
     const durationSec = measuredSustain >= minSustain ? Number(measuredSustain.toFixed(3)) : 0;
 
     const isLegatoHopo =
-      isSustainChange ||
-      (o.timeSec - lastTime < 0.19 && lane !== prevLane && durationSec === 0 && params.hopoChance > 0.1);
+      difficulty !== 'easy' &&
+      (isSustainChange ||
+        (o.timeSec - lastTime <= profile.hopoMaxGapSec && lane !== prevLane && durationSec === 0));
 
     const currentGroup = chordGroupId++;
     notes.push({
@@ -206,14 +345,21 @@ function compileFromLocalOnsets(
       sustainProgress: 0,
     });
 
-    // Honor real Goertzel root+fifth power-chord detection on Electric & Other Guitar; keep Bass & legato bends single-note!
+    // Properly scaled power-chord emission: none on Easy, spaced anchors on Medium, most on Hard, all on Expert
+    const qualifiesChord =
+      o.isChord === true || (o.isChord === undefined && o.strength > 0.85);
+    const chordPrevNoteGap =
+      difficulty === 'expert' ? 0.1 : difficulty === 'hard' ? 0.15 : 0.22;
     const shouldChord =
       !isBassNote &&
       !isSustainChange &&
-      params.chordChance > 0.1 &&
+      !isScream &&
+      profile.chordKeepRatio > 0 &&
       durationSec === 0 &&
-      o.timeSec - lastTime >= Math.max(params.minGapSec * 1.45, 0.24) &&
-      (o.isChord === true || (o.isChord === undefined && o.strength > 0.85));
+      qualifiesChord &&
+      o.timeSec - lastChordTime >= profile.chordMinGapSec &&
+      o.timeSec - lastTime >= chordPrevNoteGap &&
+      (profile.chordKeepRatio >= 1 || o.strength >= chordStrengthCutoff || isNearBeat(o.timeSec));
 
     if (shouldChord) {
       const pairLane =
@@ -229,10 +375,12 @@ function compileFromLocalOnsets(
         state: 'pending',
         sustainProgress: 0,
       });
+      lastChordTime = o.timeSec;
     }
 
     lastTime = o.timeSec;
     prevLane = lane;
+    recentEventTimes.push(o.timeSec);
   }
 
   // Post-pass: clip any sustain ONLY against the next actually emitted note (never against skipped ripples!)
@@ -330,6 +478,7 @@ export function compileGuitarChart(
       const startBeatAligned = Math.ceil((Math.max(song.firstGuitarBeatSec, sec.startSec) - gridOrigin) / beatDur);
       let phraseStart = gridOrigin + startBeatAligned * beatDur;
 
+      let phraseChordIdx = 0;
       while (phraseStart < endSec - 0.25) {
         for (const pn of sec.phraseNotes) {
           const noteTime = Number((phraseStart + pn.beatOffset * beatDur).toFixed(3));
@@ -339,7 +488,10 @@ export function compileGuitarChart(
           const isQuarterAligned = Math.abs(pn.beatOffset - Math.round(pn.beatOffset)) < 0.08;
           const isEighthAligned = Math.abs(pn.beatOffset * 2 - Math.round(pn.beatOffset * 2)) < 0.08;
           if (difficulty === 'easy' && !isQuarterAligned && pn.sustainBeats < 0.5) continue;
-          if (difficulty === 'medium' && !isEighthAligned) continue;
+          if (difficulty === 'medium' && !isEighthAligned && !pn.isChord && pn.sustainBeats < 0.45) continue;
+          if (difficulty === 'hard' && !isEighthAligned && !pn.isChord && pn.sustainBeats < 0.35 && noteTime - lastNoteTime < beatDur * 0.28) {
+            continue;
+          }
           if (noteTime - lastNoteTime < params.minGapSec) continue;
 
           const lane = mapLane(pn.lane, laneCount);
@@ -347,8 +499,16 @@ export function compileGuitarChart(
             pn.sustainBeats >= 0.42
               ? Number(Math.min(endSec - noteTime, pn.sustainBeats * beatDur).toFixed(3))
               : 0;
-          const makeChord =
+          const wantsChord =
             song.instrument !== 'bass' && Boolean(pn.isChord) && params.chordChance > 0 && sustainSec < 0.25;
+          const makeChord =
+            wantsChord &&
+            (difficulty === 'expert'
+              ? true
+              : difficulty === 'hard'
+              ? phraseChordIdx % 4 !== 3
+              : isQuarterAligned && phraseChordIdx % 2 === 0);
+          if (wantsChord) phraseChordIdx++;
           const groupId = chordGroupId++;
 
           notes.push({
@@ -356,7 +516,11 @@ export function compileGuitarChart(
             timeSec: noteTime,
             lane,
             durationSec: sustainSec,
-            isHopo: Boolean(pn.isHopo) && !makeChord && sustainSec === 0 && params.hopoChance > 0.08,
+            isHopo:
+              Boolean(pn.isHopo) &&
+              !makeChord &&
+              sustainSec === 0 &&
+              (difficulty === 'hard' || difficulty === 'expert'),
             chordGroupId: groupId,
             sectionIndex,
             state: 'pending',
@@ -428,12 +592,12 @@ export function compileGuitarChart(
     const totalSteps = Math.floor((endSec - alignedStart) / stepDur);
     let motifIdx = 0;
     const maxNotesPerBeat =
-      difficulty === 'expert' ? 3.2 : difficulty === 'hard' ? 2.4 : difficulty === 'medium' ? 1.6 : 1.0;
+      difficulty === 'expert' ? 4.5 : difficulty === 'hard' ? 3.2 : difficulty === 'medium' ? 2.2 : 1.4;
     const targetNotesPerBeat = Math.min(
       maxNotesPerBeat,
       sec.notesPerBeat * params.densityScale * (0.65 + sec.intensity * 0.45)
     );
-    const baseProbPerStep = Math.min(0.88, targetNotesPerBeat / sectionSubdiv);
+    const baseProbPerStep = Math.min(0.95, targetNotesPerBeat / sectionSubdiv);
 
     // Collect step triggers first so sustain length fills REAL gap until next riff note!
     const scheduledSteps: Array<{ timeSec: number; lane: number; isAccent: boolean; gapSteps: number }> = [];
@@ -454,8 +618,9 @@ export function compileGuitarChart(
           ((globalStep % (sectionSubdiv * 4)) / (sectionSubdiv * 4)) * pat.length
         );
         const maskVal = pat[Math.abs(patSlot) % pat.length] ?? 0;
-        if (difficulty === 'easy') shouldSpawn = maskVal === 2 || (maskVal === 1 && isOnBeat);
-        else if (difficulty === 'medium') shouldSpawn = maskVal === 2 || (maskVal === 1 && (isOnBeat || rand() < 0.55));
+        if (difficulty === 'easy') shouldSpawn = maskVal === 2 || (maskVal === 1 && isOnBeat) || isDownbeat;
+        else if (difficulty === 'medium') shouldSpawn = maskVal === 2 || (maskVal === 1 && (isOnBeat || rand() < 0.65));
+        else if (difficulty === 'hard') shouldSpawn = maskVal === 2 || (maskVal === 1 && (isOnBeat || rand() < 0.88));
         else shouldSpawn = maskVal >= 1;
         isAccent = maskVal === 2 || isDownbeat;
       } else {
