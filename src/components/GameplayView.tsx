@@ -14,6 +14,7 @@ import { GuitarGameEngine } from '../engine/GameEngine';
 import { synthAudio } from '../engine/synthAudio';
 import {
   getButtonLabel,
+  getLaneBindingLabel,
   getPresetBinding,
   listConnectedControllers,
   type ConnectedControllerInfo,
@@ -524,7 +525,7 @@ export function GameplayView({
       settings.controller.customBinding ??
       getPresetBinding(settings.controller.preset, controllerInfo.brand, laneCount);
     return LANE_META.slice(0, laneCount).map((_, i) =>
-      getButtonLabel(binding.lanes[i] ?? null, controllerInfo.brand)
+      getLaneBindingLabel(binding, i, controllerInfo.brand)
     );
   }, [controllerInfo, laneCount, settings.controller]);
 

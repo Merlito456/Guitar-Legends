@@ -17,13 +17,21 @@ export type ControllerBrand =
   | '8bitdo'
   | 'logitech'
   | 'mobile-clip'
+  | 'bsp-d3'
   | 'handheld'
   | 'generic';
 
 export type ControllerPreset = 'triggers' | 'face' | 'guitar';
 
+export interface AxisBinding {
+  axis: number;
+  sign: 1 | -1;
+  rest: number;
+}
+
 export interface ControllerBinding {
-  lanes: number[]; // primary button indices for lanes 0..4
+  lanes: number[]; // primary button indices for lanes 0..4 (-1 when bound to an axis)
+  laneAxes?: Array<AxisBinding | null>; // optional analog trigger axis bindings for lanes 0..4
   altLanes?: number[][]; // alternate button indices per lane (D-pad / face / shoulder fallbacks)
   strumUp: number | null;
   strumDown: number | null;
@@ -68,6 +76,7 @@ export interface ControllerEvents {
   onDirPress?: (dir: 'up' | 'down' | 'left' | 'right') => void;
   onWhammy?: (amount: number) => void;
   onRawButton?: (buttonIndex: number, pressed: boolean) => void;
+  onRawAxis?: (axisIndex: number, sign: 1 | -1, rest: number, pressed: boolean) => void;
 }
 
 export interface NormalizedPadInput {
@@ -166,6 +175,16 @@ export function detectControllerBrand(id: string): { brand: ControllerBrand; lab
     lower.includes('switch')
   ) {
     return { brand: 'nintendo', label: 'Nintendo', name: cleanPadName(id, 'Nintendo Controller') };
+  }
+
+  // BSP-D3 / ShanWan / ShootingPlus V3 telescopic Bluetooth controllers
+  if (
+    /\bbsp[-\s]?d3\b/i.test(id) ||
+    /\bd3\b/i.test(id) ||
+    lower.includes('shootingplus') ||
+    lower.includes('shanwan')
+  ) {
+    return { brand: 'bsp-d3', label: 'BSP-D3', name: cleanPadName(id, 'BSP-D3 Controller') };
   }
 
   // Mobile Android/iOS Clips & Third-Party Wireless Pads
@@ -442,6 +461,16 @@ export function getButtonLabel(index: number | null, brand: ControllerBrand): st
     };
     return map[index] ?? `Fret/Btn ${index}`;
   }
+  if (brand === 'bsp-d3') {
+    const map: Record<number, string> = {
+      0: 'A', 1: 'B', 2: 'X', 3: 'Y',
+      4: 'LB', 5: 'RB', 6: 'LT', 7: 'RT',
+      8: 'Select', 9: 'Start', 10: 'L3', 11: 'R3',
+      12: 'D-Up', 13: 'D-Down', 14: 'D-Left', 15: 'D-Right',
+      16: 'Home', 17: 'Turbo',
+    };
+    return map[index] ?? `Btn ${index}`;
+  }
   // Xbox / XInput / Mobile Clip / Handheld / Logitech / 8BitDo / Generic
   const map: Record<number, string> = {
     0: 'A', 1: 'B', 2: 'X', 3: 'Y',
@@ -451,6 +480,18 @@ export function getButtonLabel(index: number | null, brand: ControllerBrand): st
     16: 'Guide', 17: 'Share',
   };
   return map[index] ?? `Btn ${index}`;
+}
+
+export function getLaneBindingLabel(
+  binding: ControllerBinding,
+  laneIndex: number,
+  brand: ControllerBrand
+): string {
+  const axis = binding.laneAxes?.[laneIndex];
+  if (axis) {
+    return `Axis ${axis.axis}${axis.sign === 1 ? '+' : '-'}`;
+  }
+  return getButtonLabel(binding.lanes[laneIndex] ?? null, brand);
 }
 
 export function listConnectedControllers(): ConnectedControllerInfo[] {
@@ -505,6 +546,8 @@ export function triggerGamepadRumble(strength: number, durationMs: number) {
 
 export class GamepadPoller {
   private prevRawButtons = new Map<number, boolean[]>();
+  private restAxes = new Map<number, number[]>();
+  private prevRawAxes = new Map<number, Array<1 | -1 | 0>>();
   private prevLaneState: boolean[] = [false, false, false, false, false];
   private prevStrumUp = false;
   private prevStrumDown = false;
@@ -519,6 +562,8 @@ export class GamepadPoller {
 
   public reset() {
     this.prevRawButtons.clear();
+    this.restAxes.clear();
+    this.prevRawAxes.clear();
     this.prevLaneState = [false, false, false, false, false];
     this.prevStrumUp = false;
     this.prevStrumDown = false;
@@ -587,6 +632,14 @@ export class GamepadPoller {
       const initialRaw: boolean[] = new Array(buttons.length);
       for (let i = 0; i < buttons.length; i++) initialRaw[i] = isBtnDown(i);
       this.prevRawButtons.set(activePad.index, initialRaw);
+      const initialAxes: number[] = [];
+      const initialAxisDirs: Array<1 | -1 | 0> = [];
+      for (let i = 0; i < activePad.axes.length; i++) {
+        initialAxes.push(activePad.axes[i] ?? 0);
+        initialAxisDirs.push(0);
+      }
+      this.restAxes.set(activePad.index, initialAxes);
+      this.prevRawAxes.set(activePad.index, initialAxisDirs);
       this.prevDirs = dirs;
       this.prevConfirm = isBtnDown(binding.confirm);
       this.prevBack = isBtnDown(backIdx);
@@ -608,6 +661,38 @@ export class GamepadPoller {
     }
     this.prevRawButtons.set(activePad.index, nextRaw);
 
+    // Track analog axis baselines and emit raw axis edges (supports BSP-D3 / HID triggers on axes)
+    let baseline = this.restAxes.get(activePad.index);
+    if (!baseline || baseline.length !== activePad.axes.length) {
+      baseline = activePad.axes.map((v) => v ?? 0);
+      this.restAxes.set(activePad.index, baseline);
+    }
+    const prevAxisDirs = this.prevRawAxes.get(activePad.index) ?? [];
+    const nextAxisDirs: Array<1 | -1 | 0> = new Array(activePad.axes.length);
+    for (let i = 0; i < activePad.axes.length; i++) {
+      const val = activePad.axes[i] ?? 0;
+      const rest = baseline[i] ?? 0;
+      const delta = val - rest;
+      const prevDir = prevAxisDirs[i] ?? 0;
+      let nextDir: 1 | -1 | 0 = 0;
+      if (prevDir !== 0) {
+        if (Math.abs(delta) > 0.3 && Math.sign(delta) === prevDir) {
+          nextDir = prevDir;
+        }
+      } else if (Math.abs(delta) > 0.55) {
+        nextDir = delta > 0 ? 1 : -1;
+      }
+      nextAxisDirs[i] = nextDir;
+      if (nextDir !== prevDir) {
+        if (nextDir !== 0) {
+          events.onRawAxis?.(i, nextDir, rest, true);
+        } else {
+          events.onRawAxis?.(i, prevDir as 1 | -1, rest, false);
+        }
+      }
+    }
+    this.prevRawAxes.set(activePad.index, nextAxisDirs);
+
     // Unified direction decoder (supports buttons 12-15, analog stick, DirectInput axes 6/7 & POV hat axis 9)
     if (dirs.up && !this.prevDirs.up) events.onDirPress?.('up');
     if (dirs.down && !this.prevDirs.down) events.onDirPress?.('down');
@@ -628,13 +713,20 @@ export class GamepadPoller {
     this.prevStrumUp = strumUp;
     this.prevStrumDown = strumDown;
 
-    // Resolve lane presses across primary + alternate bindings
+    // Resolve lane presses across primary button, analog axis binding, and alternate fallbacks
     const nextLanes = [false, false, false, false, false];
     for (let lane = 0; lane < laneCount; lane++) {
+      const axisBind = binding.laneAxes?.[lane];
+      let axisDown = false;
+      if (axisBind && axisBind.axis >= 0 && axisBind.axis < activePad.axes.length) {
+        const delta = (activePad.axes[axisBind.axis] ?? 0) - axisBind.rest;
+        const threshold = Math.min(0.65, Math.max(0.28, deadzone));
+        axisDown = axisBind.sign === 1 ? delta > threshold : delta < -threshold;
+      }
       const primaryDown = isBtnDown(binding.lanes[lane]);
       const alts = config.customBinding ? [] : binding.altLanes?.[lane] ?? [];
       const altDown = alts.some((a) => isBtnDown(a));
-      nextLanes[lane] = primaryDown || altDown;
+      nextLanes[lane] = primaryDown || axisDown || altDown;
     }
 
     const strumMode = config.strumRequired && binding.strumUp !== null && binding.strumDown !== null;
