@@ -245,9 +245,13 @@ app.get('/api/drive/audio', async (req: Request, res: Response) => {
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 30000);
+  let nodeStream: Readable | null = null;
   res.on('close', () => {
     clearTimeout(timeout);
-    if (!res.writableEnded) controller.abort();
+    if (!res.writableEnded) {
+      controller.abort();
+      nodeStream?.destroy();
+    }
   });
 
   try {
@@ -299,11 +303,11 @@ app.get('/api/drive/audio', async (req: Request, res: Response) => {
       return;
     }
 
-    const nodeStream = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+    nodeStream = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
     nodeStream.on('error', () => {
       if (!res.headersSent) {
         res.status(502).json({ error: 'Stream interrupted while downloading audio.' });
-      } else {
+      } else if (!res.writableEnded && !res.destroyed) {
         res.end();
       }
     });

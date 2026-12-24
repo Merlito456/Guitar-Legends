@@ -83,6 +83,8 @@ export function ConsoleRadio({
       return false;
     }
   });
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
 
   useEffect(() => {
     try {
@@ -119,7 +121,7 @@ export function ConsoleRadio({
     const el = audioRef.current;
     if (!el || !el.src || suspended || userPausedRef.current) return;
     el.volume = 0.55;
-    el.muted = muted;
+    el.muted = mutedRef.current;
     const p = el.play();
     if (p && typeof p.then === 'function') {
       p.then(() => {
@@ -134,7 +136,7 @@ export function ConsoleRadio({
         }
       });
     }
-  }, [muted, suspended]);
+  }, [suspended]);
 
   const playNextRandom = useCallback(() => {
     setLoadError(false);
@@ -207,7 +209,7 @@ export function ConsoleRadio({
   };
 
   const handleError = () => {
-    if (!currentTrack || tracks.length === 0) return;
+    if (suspended || !enabled || !currentTrack || tracks.length === 0) return;
     errorStreakRef.current += 1;
     if (errorStreakRef.current >= Math.min(tracks.length, 5)) {
       setLoadError(true);

@@ -420,6 +420,10 @@ export class GuitarGameEngine {
     return this.phase;
   }
 
+  public getPhase(): GameHudSnapshot['phase'] {
+    return this.phase;
+  }
+
   public finishSong(failed = false) {
     if (this.phase === 'ended' || this.phase === 'loading') return;
     synthAudio.setGuitarMuted(false);

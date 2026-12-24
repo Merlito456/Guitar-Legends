@@ -135,6 +135,8 @@ export function GameplayView({
   const updateOffsetRef = useRef(onUpdateOffset);
   updateOffsetRef.current = onUpdateOffset;
   const retryRef = useRef<() => void>(() => {});
+  const recordCompleteRef = useRef(onRecordComplete);
+  recordCompleteRef.current = onRecordComplete;
 
   // Detect connected gamepads live
   useEffect(() => {
@@ -186,37 +188,40 @@ export function GameplayView({
         onHudUpdate: (snapshot) => setHud(snapshot),
         onActiveLanesChange: (lanes) => setActiveLanesUi(lanes),
         onControllerPause: () => {
+          const curPhase = engineRef.current?.getPhase() ?? hudPhaseRef.current;
           if (
             startedRef.current &&
-            (hudPhaseRef.current === 'playing' ||
-              hudPhaseRef.current === 'countdown' ||
-              hudPhaseRef.current === 'paused')
+            (curPhase === 'playing' || curPhase === 'countdown' || curPhase === 'paused')
           ) {
             togglePauseRef.current();
           }
         },
         onControllerConfirm: () => {
+          const curPhase = engineRef.current?.getPhase() ?? hudPhaseRef.current;
           if (!startedRef.current) {
             if (ytErrorRef.current && song.source === 'youtube') startPlaybackRef.current(true);
             else if (ytReadyRef.current || song.source !== 'youtube') startPlaybackRef.current(false);
-          } else if (hudPhaseRef.current === 'paused') {
+          } else if (curPhase === 'paused') {
             togglePauseRef.current();
-          } else if (hudPhaseRef.current === 'ended') {
+          } else if (curPhase === 'ended') {
             retryRef.current();
           }
         },
         onControllerBack: () => {
-          if (!startedRef.current || hudPhaseRef.current === 'paused' || hudPhaseRef.current === 'ended') {
+          const curPhase = engineRef.current?.getPhase() ?? hudPhaseRef.current;
+          if (!startedRef.current || curPhase === 'paused' || curPhase === 'ended') {
             exitRef.current();
           }
         },
         onControllerRestart: () => {
-          if (hudPhaseRef.current === 'paused' || hudPhaseRef.current === 'ended') {
+          const curPhase = engineRef.current?.getPhase() ?? hudPhaseRef.current;
+          if (curPhase === 'paused' || curPhase === 'ended') {
             retryRef.current();
           }
         },
         onControllerDirPress: (dir) => {
-          if (hudPhaseRef.current !== 'paused') return;
+          const curPhase = engineRef.current?.getPhase() ?? hudPhaseRef.current;
+          if (curPhase !== 'paused') return;
           if (dir === 'left') {
             updateOffsetRef.current(Math.max(-250, offsetRef.current - 10));
           } else if (dir === 'right') {
@@ -224,11 +229,13 @@ export function GameplayView({
           }
         },
         onCountdownComplete: () => {
+          synthAudio.ensureContext();
           const useSynth = pendingUseSynthRef.current;
           if (useSynth) {
             synthAudio.startSession(song.bpm, song.synthPreset || 'drive', 0);
           } else if (song.source === 'local' && localAudioRef.current) {
             const el = localAudioRef.current;
+            synthAudio.attachTrackAudio(el);
             el.muted = false;
             el.currentTime = 0;
             el.play().catch(() => {});
@@ -244,7 +251,7 @@ export function GameplayView({
 
           if (!recordedRef.current) {
             recordedRef.current = true;
-            onRecordComplete({
+            recordCompleteRef.current({
               id: `run-${Date.now()}`,
               songId: song.id,
               title: song.title,
@@ -307,7 +314,7 @@ export function GameplayView({
       localAudioRef.current?.pause();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chart, difficulty, laneCount, song.id, song.title, song.artist, song.source, song.bpm, onRecordComplete]);
+  }, [chart, difficulty, laneCount, song.id, song.title, song.artist, song.source, song.bpm]);
 
   // Live-update settings & controller bindings without resetting song!
   useEffect(() => {
@@ -354,14 +361,18 @@ export function GameplayView({
         if (playPromise) {
           playPromise
             .then(() => {
-              if (startGenRef.current === gen && hudPhaseRef.current === 'countdown') {
+              if (startGenRef.current !== gen) return;
+              const phase = engineRef.current?.getPhase();
+              if (phase === 'countdown' || phase === 'paused' || phase === 'loading') {
                 el.pause();
                 el.currentTime = 0;
               }
               el.muted = false;
             })
             .catch(() => {
-              el.muted = false;
+              if (startGenRef.current === gen) {
+                el.muted = false;
+              }
             });
         } else {
           el.muted = false;
@@ -374,7 +385,7 @@ export function GameplayView({
   startPlaybackRef.current = startPlayback;
 
   const handleTogglePause = () => {
-    const phase = hudPhaseRef.current;
+    const phase = engineRef.current?.getPhase() ?? hudPhaseRef.current;
     if (phase === 'playing') {
       engineRef.current?.setPhase('paused');
       if (sourceModeRef.current === 'youtube') ytRef.current?.pause();
@@ -382,11 +393,18 @@ export function GameplayView({
       if (sourceModeRef.current === 'synth') synthAudio.pauseSession();
     } else if (phase === 'countdown') {
       engineRef.current?.setPhase('paused');
+      localAudioRef.current?.pause();
     } else if (phase === 'paused') {
+      synthAudio.ensureContext();
       const nextPhase = engineRef.current?.setPhase('playing');
       if (nextPhase === 'playing') {
         if (sourceModeRef.current === 'youtube') ytRef.current?.play();
-        if (sourceModeRef.current === 'local') localAudioRef.current?.play().catch(() => {});
+        if (sourceModeRef.current === 'local' && localAudioRef.current) {
+          const el = localAudioRef.current;
+          synthAudio.attachTrackAudio(el);
+          el.muted = false;
+          el.play().catch(() => {});
+        }
         if (sourceModeRef.current === 'synth') synthAudio.resumeSession();
       }
     }
@@ -534,7 +552,7 @@ export function GameplayView({
           src={song.localAudioUrl}
           preload="auto"
           onEnded={() => {
-            if (hudPhaseRef.current === 'playing') {
+            if ((engineRef.current?.getPhase() ?? hudPhaseRef.current) === 'playing') {
               engineRef.current?.finishSong();
             }
           }}
@@ -549,7 +567,7 @@ export function GameplayView({
             videoId={song.videoId}
             onReady={() => setYtReady(true)}
             onStateChange={(state) => {
-              if (state === 0 && hudPhaseRef.current === 'playing') {
+              if (state === 0 && (engineRef.current?.getPhase() ?? hudPhaseRef.current) === 'playing') {
                 engineRef.current?.finishSong();
               }
             }}

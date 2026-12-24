@@ -480,7 +480,8 @@ async function computeHarmonicInstrumentStem(
   for (let f = 0; f < frameCount; f++) {
     const start = f * hopSamples;
     for (let i = 0; i < fftSize; i++) {
-      re[i] = mono[start + i] * hann[i];
+      const sample = start + i < usableSamples ? mono[start + i] : 0;
+      re[i] = sample * hann[i];
       im[i] = 0;
     }
     fftInPlace(re, im);
@@ -1687,7 +1688,7 @@ export async function analyzeLocalGuitarFile(
   const decodeCtx = new AudioCtx();
   let rawBuffer: AudioBuffer;
   try {
-    rawBuffer = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
+    rawBuffer = await decodeCtx.decodeAudioData(arrayBuffer);
   } finally {
     await decodeCtx.close().catch(() => {});
   }
@@ -2271,7 +2272,7 @@ export async function extractPreviewPhrase(
   const decodeCtx = new AudioCtx();
   let rawBuffer: AudioBuffer;
   try {
-    rawBuffer = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
+    rawBuffer = await decodeCtx.decodeAudioData(arrayBuffer);
   } finally {
     await decodeCtx.close().catch(() => {});
   }
