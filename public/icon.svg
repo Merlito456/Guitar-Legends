@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="35%" r="70%">
+      <stop offset="0%" stop-color="#1E2230" />
+      <stop offset="100%" stop-color="#0B0C10" />
+    </radialGradient>
+    <linearGradient id="pick" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FCD34D" />
+      <stop offset="55%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#B45309" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#bg)" />
+  <path
+    d="M256 88C168 88 108 134 108 206c0 96 76 172 148 228 72-56 148-132 148-228 0-72-60-118-148-118Z"
+    fill="url(#pick)"
+  />
+  <path
+    d="M256 116C186 116 138 152 138 206c0 72 56 132 118 184 62-52 118-112 118-184 0-54-48-90-118-90Z"
+    fill="#0B0C10"
+    opacity="0.22"
+  />
+  <rect x="200" y="148" width="12" height="196" rx="6" fill="#0B0C10" />
+  <rect x="233" y="140" width="12" height="220" rx="6" fill="#0B0C10" />
+  <rect x="267" y="140" width="12" height="220" rx="6" fill="#0B0C10" />
+  <rect x="300" y="148" width="12" height="196" rx="6" fill="#0B0C10" />
+  <rect x="176" y="210" width="160" height="12" rx="6" fill="#0B0C10" opacity="0.88" />
+  <rect x="190" y="268" width="132" height="12" rx="6" fill="#0B0C10" opacity="0.88" />
+  <circle cx="206" cy="216" r="14" fill="#22C55E" stroke="#0B0C10" stroke-width="5" />
+  <circle cx="239" cy="274" r="14" fill="#EF4444" stroke="#0B0C10" stroke-width="5" />
+  <circle cx="273" cy="216" r="14" fill="#FDE047" stroke="#0B0C10" stroke-width="5" />
+  <circle cx="306" cy="274" r="14" fill="#3B82F6" stroke="#0B0C10" stroke-width="5" />
+</svg>

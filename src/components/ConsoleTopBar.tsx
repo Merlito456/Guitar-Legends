@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Radio, Sliders } from 'lucide-react';
+import { Maximize2, Minimize2, Radio, Sliders } from 'lucide-react';
 import type { AppTab } from '../types/game';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface ConsoleTopBarProps {
   activeTab: AppTab;
   radioPlaying: boolean;
   radioDockOpen: boolean;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
   onToggleRadioDock: () => void;
   onSelectTab: (tab: AppTab) => void;
   onOpenCalibration: () => void;
@@ -27,6 +30,8 @@ export function ConsoleTopBar({
   activeTab,
   radioPlaying,
   radioDockOpen,
+  isFullscreen,
+  onToggleFullscreen,
   onToggleRadioDock,
   onSelectTab,
   onOpenCalibration,
@@ -91,6 +96,17 @@ export function ConsoleTopBar({
           >
             <Radio className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden sm:inline">Radio</span>
+          </button>
+
+          <PWAInstallButton />
+
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-white/80 hover:text-white hover:bg-white/[0.10] transition-colors duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
 
           <button

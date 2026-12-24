@@ -19,6 +19,7 @@ import { CalibrationSheet } from './components/CalibrationSheet';
 import { GameplayView } from './components/GameplayView';
 import { buildAlbums, driveSongKey, findSongAlbumContext } from './utils/albums';
 import { installNativeAppLock } from './utils/nativeAppLock';
+import { installAutoFullscreen, isFullscreenActive, toggleFullscreen } from './utils/fullscreen';
 import { useGamepadUI } from './hooks/useGamepadUI';
 
 const STORAGE_KEYS = {
@@ -99,6 +100,7 @@ export default function App() {
     lanes: LaneCount;
   } | null>(null);
   const [sessionUnlockBanner, setSessionUnlockBanner] = useState<string | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isFullscreenActive());
 
   const lockStateRef = useRef({
     hasActiveSession: false,
@@ -130,6 +132,10 @@ export default function App() {
         }
       },
     });
+  }, []);
+
+  useEffect(() => {
+    return installAutoFullscreen((active) => setIsFullscreen(active));
   }, []);
 
   useGamepadUI({
@@ -354,6 +360,8 @@ export default function App() {
             activeTab={activeTab}
             radioPlaying={radioPlaying}
             radioDockOpen={radioDockOpen}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={() => void toggleFullscreen().then(setIsFullscreen)}
             onToggleRadioDock={() => setRadioDockOpen((prev) => !prev)}
             onSelectTab={setActiveTab}
             onOpenCalibration={() => setCalibrationOpen(true)}

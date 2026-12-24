@@ -409,7 +409,7 @@ export function CalibrationSheet({
                 <div className="grid grid-cols-3 gap-1.5">
                   {(
                     [
-                      { id: 'triggers', label: 'Triggers', desc: 'LT / LB / RB / RT' },
+                      { id: 'triggers', label: 'Triggers', desc: 'LT / LB / RT / RB' },
                       { id: 'face', label: 'Face Pad', desc: 'D-Pad + A/B' },
                       { id: 'guitar', label: 'Guitar', desc: 'GH / RB Fret' },
                     ] as Array<{ id: ControllerPreset; label: string; desc: string }>

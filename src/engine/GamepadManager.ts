@@ -348,8 +348,8 @@ export function getPresetBinding(
       altLanes: [
         [6], // LT backup
         [4], // LB backup
-        [5], // RB backup
         [7], // RT backup
+        [5], // RB backup
         [10], // L3 / Solo button backup
       ],
       strumUp: 12,
@@ -372,8 +372,8 @@ export function getPresetBinding(
       altLanes: [
         [6], // L2 / LT / ZL
         [4], // L1 / LB / L
-        [5], // R1 / RB / R
-        [7, 2], // R2 / RT / ZR or X/Square
+        [7], // R2 / RT / ZR
+        [5, 2], // R1 / RB / R or X/Square
         [3], // Y / Triangle / X
       ],
       strumUp: null,
@@ -389,10 +389,10 @@ export function getPresetBinding(
     };
   }
 
-  // Default 'triggers': classic console Guitar Hero dual-shoulder layout
-  // L2/LT = Green, L1/LB = Red, R1/RB = Amber, R2/RT = Cobalt, A/Cross (or B on Nintendo) = Violet
+  // Default 'triggers': LT, LB, RT, RB layout
+  // L2/LT = Green, L1/LB = Red, R2/RT = Amber, R1/RB = Cobalt, A/Cross (or B on Nintendo) = Violet
   return {
-    lanes: laneCount === 5 ? [6, 4, 5, 7, 0] : [6, 4, 5, 7],
+    lanes: laneCount === 5 ? [6, 4, 7, 5, 0] : [6, 4, 7, 5],
     altLanes: [
       [14], // D-pad Left
       [12], // D-pad Up
