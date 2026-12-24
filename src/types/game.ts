@@ -16,7 +16,18 @@ export type GuitarTechnique =
 
 export type HitJudgment = 'PERFECT' | 'GREAT' | 'GOOD' | 'MISS';
 export type FpsMode = 'auto' | '120' | '60';
-export type AppTab = 'play' | 'history';
+export type AppTab = 'play' | 'songs' | 'master' | 'band' | 'history';
+
+export type BandEmblem = 'guitar' | 'flame' | 'zap' | 'crown' | 'music' | 'disc';
+
+export interface BandProfile {
+  name: string;
+  tagline: string;
+  genre: string;
+  accentColor: string;
+  emblem: BandEmblem;
+  formedAt: number;
+}
 
 export type RhythmSubdivision = 'quarter' | 'eighth' | 'sixteenth' | 'triplet';
 

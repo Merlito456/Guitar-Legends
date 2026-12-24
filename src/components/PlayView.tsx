@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronRight,
   Disc3,
+  Heart,
   ListMusic,
   Lock,
   Play,
@@ -20,9 +21,11 @@ import { driveSongKey } from '../utils/albums';
 interface PlayViewProps {
   albums: AlbumSummary[];
   history: PlayRecord[];
+  favoriteSongIds: string[];
   driveLoading: boolean;
   driveError: string | null;
   onRefreshDrive: () => void;
+  onToggleFavorite: (key: string) => void;
   onSongAnalyzed: (song: SongBlueprint) => void;
   onSelectSong: (song: SongBlueprint) => void;
 }
@@ -36,17 +39,33 @@ function formatDuration(sec: number): string {
 export function PlayView({
   albums,
   history,
+  favoriteSongIds,
   driveLoading,
   driveError,
   onRefreshDrive,
+  onToggleFavorite,
   onSongAnalyzed,
   onSelectSong,
 }: PlayViewProps) {
   const [selectedAlbumId, setSelectedAlbumId] = useState<string>('');
+  const [tracklistMode, setTracklistMode] = useState<'album' | 'favorites'>('album');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [busyStatus, setBusyStatus] = useState('');
   const [busyProgress, setBusyProgress] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const favoriteSet = useMemo(() => new Set(favoriteSongIds), [favoriteSongIds]);
+  const favoriteEntries = useMemo(() => {
+    const list: Array<{ album: AlbumSummary; entry: AlbumSongEntry }> = [];
+    for (const album of albums) {
+      for (const entry of album.songs) {
+        if (favoriteSet.has(entry.key)) {
+          list.push({ album, entry });
+        }
+      }
+    }
+    return list;
+  }, [albums, favoriteSet]);
 
   const tracklistRef = useRef<HTMLDivElement>(null);
 
@@ -213,7 +232,10 @@ export function PlayView({
                   <button
                     key={album.id}
                     type="button"
-                    onClick={() => setSelectedAlbumId(album.id)}
+                    onClick={() => {
+                      setSelectedAlbumId(album.id);
+                      setTracklistMode('album');
+                    }}
                     aria-label={`${album.title}${album.unlocked ? '' : ' (Locked)'}`}
                     className="snap-start shrink-0 flex flex-col items-start gap-1.5 text-left group focus-visible:outline-none"
                   >
@@ -475,100 +497,170 @@ export function PlayView({
                 ref={tracklistRef}
                 className="rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08] overflow-hidden"
               >
-                <div className="px-3.5 sm:px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between gap-2">
-                  <h2 className="font-display text-lg sm:text-xl font-bold text-[#F4F5F7]">
-                    {selectedAlbum.title} Tracklist
-                  </h2>
-                  <span className="text-[11px] text-white/60 tabular-nums">
-                    {selectedAlbum.completedCount}/{selectedAlbum.totalCount} played
-                  </span>
-                </div>
+                <div className="px-3.5 sm:px-4 py-2.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <h2 className="font-display text-lg sm:text-xl font-bold text-[#F4F5F7] truncate">
+                      {tracklistMode === 'favorites' ? 'Favorite Songs' : `${selectedAlbum.title} Tracklist`}
+                    </h2>
+                    <span className="text-[11px] text-white/60 tabular-nums shrink-0">
+                      {tracklistMode === 'favorites'
+                        ? `${favoriteEntries.length} saved`
+                        : `${selectedAlbum.completedCount}/${selectedAlbum.totalCount} played`}
+                    </span>
+                  </div>
 
-                <div className="divide-y divide-white/[0.06]">
-                  {selectedAlbum.songs.map((entry) => {
-                    const best = bestScoreFor(entry);
-                    const isBusy = busyKey === entry.key;
-                    const locked = !selectedAlbum.unlocked;
-                    return (
-                      <button
-                        key={entry.key}
-                        type="button"
-                        disabled={locked || Boolean(busyKey)}
-                        onClick={() => void handleOpenEntry(selectedAlbum, entry)}
-                        className={`w-full px-3.5 sm:px-4 py-2.5 flex items-center gap-3 text-left min-h-[50px] transition-colors ${
-                          locked
-                            ? 'opacity-45 cursor-not-allowed'
-                            : 'hover:bg-white/[0.05] active:bg-white/[0.08]'
+                  <div className="flex items-center bg-black/35 p-0.5 rounded-lg border border-white/[0.08] shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setTracklistMode('album')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                        tracklistMode === 'album'
+                          ? 'bg-white/[0.14] text-[#F4F5F7]'
+                          : 'text-white/55 hover:text-white/85'
+                      }`}
+                    >
+                      Album
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTracklistMode('favorites')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors tabular-nums ${
+                        tracklistMode === 'favorites'
+                          ? 'bg-[#F43F5E]/20 text-[#FDA4AF]'
+                          : 'text-white/55 hover:text-white/85'
+                      }`}
+                    >
+                      <Heart
+                        className={`w-3 h-3 ${
+                          favoriteEntries.length > 0 ? 'fill-[#F43F5E] text-[#F43F5E]' : ''
                         }`}
-                      >
-                        <div className="w-6 text-center shrink-0">
-                          {locked ? (
-                            <Lock className="w-3.5 h-3.5 text-white/45 mx-auto" />
-                          ) : entry.completed ? (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-[#22C55E] mx-auto" />
-                          ) : (
-                            <span className="font-mono-num text-[11px] text-white/50">
-                              {String(entry.trackNumber).padStart(2, '0')}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <p className="text-[13px] sm:text-sm font-semibold text-[#F4F5F7] truncate">
-                            {entry.title}
-                          </p>
-                          {isBusy ? (
-                            <div className="space-y-1 max-w-sm">
-                              <div className="flex justify-between text-[10px] text-[#F59E0B] tabular-nums">
-                                <span className="truncate pr-2">{busyStatus}</span>
-                                <span className="font-mono-num shrink-0">
-                                  {Math.round(busyProgress * 100)}%
-                                </span>
-                              </div>
-                              <div className="h-1 rounded-full bg-white/10 overflow-hidden">
-                                <div
-                                  className="h-full bg-[#F59E0B] transition-all duration-150"
-                                  style={{ width: `${Math.round(busyProgress * 100)}%` }}
-                                />
-                              </div>
-                            </div>
-                          ) : (
-                            <p className="text-[11px] text-white/55 truncate tabular-nums">
-                              {entry.artist}
-                              {entry.bpm
-                                ? ` · ${entry.bpm} BPM`
-                                : entry.ext
-                                ? ` · ${entry.ext.toUpperCase()}`
-                                : ''}
-                              {entry.durationSec ? ` · ${formatDuration(entry.durationSec)}` : ''}
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="text-right shrink-0 pl-1.5">
-                          {locked ? (
-                            <span className="text-[11px] text-white/40">Locked</span>
-                          ) : best ? (
-                            <>
-                              <div className="font-display text-lg font-bold text-[#F59E0B] leading-none">
-                                {best.grade}
-                              </div>
-                              <div className="text-[10px] text-white/60 font-mono-num mt-0.5">
-                                {best.accuracy}%
-                              </div>
-                            </>
-                          ) : entry.completed ? (
-                            <span className="text-[11px] font-semibold text-[#4ADE80]">Cleared</span>
-                          ) : entry.blueprint ? (
-                            <span className="text-[11px] font-semibold text-[#F4F5F7]">Ready</span>
-                          ) : (
-                            <span className="text-[11px] font-medium text-white/65">Play</span>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })}
+                      />
+                      Favorites
+                      {favoriteEntries.length > 0 ? ` (${favoriteEntries.length})` : ''}
+                    </button>
+                  </div>
                 </div>
+
+                {tracklistMode === 'favorites' && favoriteEntries.length === 0 ? (
+                  <div className="px-4 py-10 text-center space-y-1.5">
+                    <Heart className="w-6 h-6 text-white/25 mx-auto" />
+                    <p className="text-xs font-medium text-white/70">No favorite songs yet</p>
+                    <p className="text-[11px] text-white/45">
+                      Tap the heart on any song to save it here.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-white/[0.06]">
+                    {(tracklistMode === 'favorites'
+                      ? favoriteEntries
+                      : selectedAlbum.songs.map((entry) => ({ album: selectedAlbum, entry }))
+                    ).map(({ album, entry }) => {
+                      const best = bestScoreFor(entry);
+                      const isBusy = busyKey === entry.key;
+                      const locked = !album.unlocked;
+                      const isFav = favoriteSet.has(entry.key);
+                      return (
+                        <div
+                          key={`${album.id}-${entry.key}`}
+                          className={`flex items-center pr-2 sm:pr-2.5 transition-colors ${
+                            locked
+                              ? 'opacity-50'
+                              : 'hover:bg-white/[0.05] active:bg-white/[0.08]'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            disabled={locked || Boolean(busyKey)}
+                            onClick={() => void handleOpenEntry(album, entry)}
+                            className={`flex-1 min-w-0 pl-3.5 sm:pl-4 pr-2 py-2.5 flex items-center gap-3 text-left min-h-[50px] ${
+                              locked ? 'cursor-not-allowed' : ''
+                            }`}
+                          >
+                            <div className="w-6 text-center shrink-0">
+                              {locked ? (
+                                <Lock className="w-3.5 h-3.5 text-white/45 mx-auto" />
+                              ) : entry.completed ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-[#22C55E] mx-auto" />
+                              ) : (
+                                <span className="font-mono-num text-[11px] text-white/50">
+                                  {String(entry.trackNumber).padStart(2, '0')}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <p className="text-[13px] sm:text-sm font-semibold text-[#F4F5F7] truncate">
+                                {entry.title}
+                              </p>
+                              {isBusy ? (
+                                <div className="space-y-1 max-w-sm">
+                                  <div className="flex justify-between text-[10px] text-[#F59E0B] tabular-nums">
+                                    <span className="truncate pr-2">{busyStatus}</span>
+                                    <span className="font-mono-num shrink-0">
+                                      {Math.round(busyProgress * 100)}%
+                                    </span>
+                                  </div>
+                                  <div className="h-1 rounded-full bg-white/10 overflow-hidden">
+                                    <div
+                                      className="h-full bg-[#F59E0B] transition-all duration-150"
+                                      style={{ width: `${Math.round(busyProgress * 100)}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              ) : (
+                                <p className="text-[11px] text-white/55 truncate tabular-nums">
+                                  {tracklistMode === 'favorites' ? `${album.title} · ` : ''}
+                                  {entry.artist}
+                                  {entry.bpm
+                                    ? ` · ${entry.bpm} BPM`
+                                    : entry.ext
+                                    ? ` · ${entry.ext.toUpperCase()}`
+                                    : ''}
+                                  {entry.durationSec ? ` · ${formatDuration(entry.durationSec)}` : ''}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="text-right shrink-0 pl-1.5">
+                              {locked ? (
+                                <span className="text-[11px] text-white/40">Locked</span>
+                              ) : best ? (
+                                <>
+                                  <div className="font-display text-lg font-bold text-[#F59E0B] leading-none">
+                                    {best.grade}
+                                  </div>
+                                  <div className="text-[10px] text-white/60 font-mono-num mt-0.5">
+                                    {best.accuracy}%
+                                  </div>
+                                </>
+                              ) : entry.completed ? (
+                                <span className="text-[11px] font-semibold text-[#4ADE80]">Cleared</span>
+                              ) : entry.blueprint ? (
+                                <span className="text-[11px] font-semibold text-[#F4F5F7]">Ready</span>
+                              ) : (
+                                <span className="text-[11px] font-medium text-white/65">Play</span>
+                              )}
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onToggleFavorite(entry.key)}
+                            aria-label={isFav ? `Remove ${entry.title} from favorites` : `Add ${entry.title} to favorites`}
+                            aria-pressed={isFav}
+                            className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-colors active:scale-90 ${
+                              isFav
+                                ? 'text-[#F43F5E] hover:bg-[#F43F5E]/15'
+                                : 'text-white/40 hover:text-white/85 hover:bg-white/[0.08]'
+                            }`}
+                          >
+                            <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </section>
             </>
           ) : null}

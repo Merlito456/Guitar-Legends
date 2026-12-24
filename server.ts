@@ -16,6 +16,7 @@ app.use(express.json({ limit: '1mb' }));
 const DEFAULT_DRIVE_FOLDERS = [
   { id: '1WM9HaW76QXWiqk2hQCtlwD2qNECYr8P7', fallbackTitle: 'MUSIC' },
   { id: '1BjLl97hZkAC-0m2ZxHS0ZSkOWmmodb0i', fallbackTitle: 'Guitar Legends' },
+  { id: '13GYXO0CZI78WXwBmcYOfUvkDuYCDq489', fallbackTitle: 'Album 6' },
 ];
 const DRIVE_ID_RE = /^[a-zA-Z0-9_-]{15,80}$/;
 const AUDIO_EXT_RE = /\.(mp3|wav|m4a|ogg|flac|aac)$/i;

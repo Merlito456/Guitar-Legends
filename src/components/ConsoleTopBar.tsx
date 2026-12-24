@@ -16,6 +16,9 @@ interface ConsoleTopBarProps {
 
 const NAV_ITEMS: Array<{ id: AppTab; label: string }> = [
   { id: 'play', label: 'Albums' },
+  { id: 'songs', label: 'Songs' },
+  { id: 'master', label: 'Master List' },
+  { id: 'band', label: 'Band' },
   { id: 'history', label: 'Scores' },
 ];
 
@@ -46,17 +49,20 @@ export function ConsoleTopBar({
 
   return (
     <header className="fixed top-0 left-0 right-0 z-40 pt-safe bg-gradient-to-b from-[#07080C]/88 via-[#07080C]/45 to-transparent pointer-events-none">
-      <div className="mx-auto w-full max-w-[1440px] px-safe h-12 sm:h-14 flex items-center justify-between gap-3 sm:gap-6 pointer-events-auto">
-        <div className="flex items-center gap-4 sm:gap-8 min-w-0 pl-3.5 sm:pl-6">
+      <div className="mx-auto w-full max-w-[1440px] px-safe h-12 sm:h-14 flex items-center justify-between gap-2 sm:gap-6 pointer-events-auto">
+        <div className="flex items-center gap-3 sm:gap-8 min-w-0 flex-1 pl-3.5 sm:pl-6">
           <button
             type="button"
             onClick={() => onSelectTab('play')}
-            className="font-display text-lg sm:text-2xl font-extrabold tracking-tight text-[#F4F5F7] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 rounded-md"
+            className="font-display text-base sm:text-2xl font-extrabold tracking-tight text-[#F4F5F7] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 rounded-md"
           >
             Guitar Legends
           </button>
 
-          <nav aria-label="Dashboard navigation" className="flex items-center gap-4 sm:gap-6">
+          <nav
+            aria-label="Dashboard navigation"
+            className="flex items-center gap-3.5 sm:gap-6 overflow-x-auto no-scrollbar min-w-0"
+          >
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
               return (
@@ -64,7 +70,7 @@ export function ConsoleTopBar({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectTab(item.id)}
-                  className={`relative py-1.5 text-[13px] sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 rounded-sm ${
+                  className={`relative py-1.5 text-[12px] sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 rounded-sm ${
                     active ? 'text-[#F4F5F7]' : 'text-white/55 hover:text-white/90'
                   }`}
                 >

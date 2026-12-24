@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react';
-import { CheckCircle2, Lock, Play, X } from 'lucide-react';
+import { CheckCircle2, Heart, Lock, Play, X } from 'lucide-react';
 import type { AlbumSongEntry, AlbumSummary, Difficulty, LaneCount, SongBlueprint } from '../types/game';
 import { compileGuitarChart } from '../engine/chartCompiler';
 
 interface SongLaunchSheetProps {
   song: SongBlueprint;
   albumContext?: { album: AlbumSummary; entry: AlbumSongEntry } | null;
+  isFavorite?: boolean;
   initialDifficulty: Difficulty;
   initialLanes: LaneCount;
+  onToggleFavorite?: () => void;
   onClose: () => void;
   onLaunch: (song: SongBlueprint, difficulty: Difficulty, lanes: LaneCount) => void;
 }
@@ -28,8 +30,10 @@ function formatDuration(sec: number): string {
 export function SongLaunchSheet({
   song,
   albumContext,
+  isFavorite = false,
   initialDifficulty,
   initialLanes,
+  onToggleFavorite,
   onClose,
   onLaunch,
 }: SongLaunchSheetProps) {
@@ -96,14 +100,31 @@ export function SongLaunchSheet({
                 {song.bpm} BPM · {formatDuration(song.durationSec)} · {song.musicalKey}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="w-9 h-9 rounded-full flex items-center justify-center text-[#8B92A5] hover:bg-white/[0.06] shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              {onToggleFavorite ? (
+                <button
+                  type="button"
+                  onClick={onToggleFavorite}
+                  aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+                  aria-pressed={isFavorite}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors active:scale-90 ${
+                    isFavorite
+                      ? 'text-[#F43F5E] hover:bg-[#F43F5E]/15'
+                      : 'text-[#8B92A5] hover:text-[#F4F5F7] hover:bg-white/[0.06]'
+                  }`}
+                >
+                  <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close"
+                className="w-9 h-9 rounded-full flex items-center justify-center text-[#8B92A5] hover:bg-white/[0.06]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {/* Guitar-only summary */}

@@ -15,6 +15,7 @@ import {
 } from '../data/library';
 
 export const SONGS_PER_ALBUM = 12;
+export const ALBUM_6_FOLDER_ID = '13GYXO0CZI78WXwBmcYOfUvkDuYCDq489';
 
 const ALBUM_COVERS = [COVER_ROCK, COVER_SOLO, COVER_ACOUSTIC, STAGE_BG_IMAGE];
 const ALBUM_HEROES = [HERO_BG_ARENA, HERO_BG_STUDIO, HERO_BG_ACOUSTIC, STAGE_BG_IMAGE];
@@ -34,7 +35,8 @@ export function isSongEntryCompleted(
 }
 
 /**
- * Automatically groups the full catalog into sequential albums of 12 songs each.
+ * Automatically groups the base catalog into sequential albums of 12 songs each,
+ * and appends the dedicated Album 6 Google Drive folder as Album 6.
  * Album 1 is always unlocked. Album N unlocks once every song in Album N - 1 is played.
  */
 export function buildAlbums(params: {
@@ -59,26 +61,43 @@ export function buildAlbums(params: {
 
   const seenKeys = new Set<string>();
   const rawEntries: Array<Omit<AlbumSongEntry, 'trackNumber' | 'completed'>> = [];
+  const album6Entries: Array<Omit<AlbumSongEntry, 'trackNumber' | 'completed'>> = [];
 
-  // 1. All Google Drive tracks sorted deterministically by title so album slots never shuffle
-  const sortedDrive = driveTracks.slice().sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
-  for (const track of sortedDrive) {
+  const toDriveEntry = (
+    track: DriveTrack,
+    coverIdx: number
+  ): Omit<AlbumSongEntry, 'trackNumber' | 'completed'> => {
     const key = driveSongKey(track.id);
-    if (seenKeys.has(key)) continue;
-    seenKeys.add(key);
     const analyzed = blueprintByDriveId.get(track.id) ?? blueprintById.get(key);
-    rawEntries.push({
+    return {
       key,
       title: track.title,
       artist: track.folderTitle || 'Google Drive',
       source: 'drive',
-      coverUrl: analyzed?.localCover || ALBUM_COVERS[rawEntries.length % 3],
+      coverUrl: analyzed?.localCover || ALBUM_COVERS[coverIdx % 3],
       durationSec: analyzed?.durationSec,
       bpm: analyzed?.bpm,
       ext: track.ext,
       driveTrack: track,
       blueprint: analyzed,
-    });
+    };
+  };
+
+  // 1. All Google Drive tracks sorted deterministically by title so album slots never shuffle.
+  // Dedicated Album 6 folder tracks are kept separate so Albums 1–5 keep their exact tracklists.
+  const sortedDrive = driveTracks
+    .slice()
+    .sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+
+  for (const track of sortedDrive) {
+    const key = driveSongKey(track.id);
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    if (track.folderId === ALBUM_6_FOLDER_ID) {
+      album6Entries.push(toDriveEntry(track, album6Entries.length));
+    } else {
+      rawEntries.push(toDriveEntry(track, rawEntries.length));
+    }
   }
 
   // 2. Any analyzed custom charts not already listed from the current Drive folders
@@ -116,7 +135,7 @@ export function buildAlbums(params: {
     });
   }
 
-  if (rawEntries.length === 0) return [];
+  if (rawEntries.length === 0 && album6Entries.length === 0) return [];
 
   const albums: AlbumSummary[] = [];
   const totalAlbums = Math.ceil(rawEntries.length / SONGS_PER_ALBUM);
@@ -141,6 +160,34 @@ export function buildAlbums(params: {
       id: `album-${i + 1}`,
       index: i,
       title: `Album ${i + 1}`,
+      coverUrl: ALBUM_COVERS[i % ALBUM_COVERS.length],
+      heroUrl: ALBUM_HEROES[i % ALBUM_HEROES.length],
+      songs,
+      completedCount,
+      totalCount,
+      unlocked,
+      cleared,
+    });
+  }
+
+  // Append the dedicated Album 6 Google Drive folder as a single cohesive album
+  if (album6Entries.length > 0) {
+    const i = albums.length;
+    const songs: AlbumSongEntry[] = album6Entries.map((entry, idx) => ({
+      ...entry,
+      trackNumber: idx + 1,
+      completed: isSongEntryCompleted(entry.key, completedSet, entry.driveTrack?.id),
+    }));
+    const completedCount = songs.filter((s) => s.completed).length;
+    const totalCount = songs.length;
+    const cleared = totalCount > 0 && completedCount >= totalCount;
+    const prevAlbum = i > 0 ? albums[i - 1] : null;
+    const unlocked = i === 0 || Boolean(prevAlbum?.cleared);
+
+    albums.push({
+      id: 'album-6',
+      index: i,
+      title: 'Album 6',
       coverUrl: ALBUM_COVERS[i % ALBUM_COVERS.length],
       heroUrl: ALBUM_HEROES[i % ALBUM_HEROES.length],
       songs,

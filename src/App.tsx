@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppSettings,
   AppTab,
+  BandProfile,
   Difficulty,
   DriveTrack,
   LaneCount,
@@ -13,6 +14,9 @@ import { DEFAULT_CONTROLLER_CONFIG } from './engine/GamepadManager';
 import { ConsoleTopBar } from './components/ConsoleTopBar';
 import { ConsoleRadio, type ConsoleRadioHandle } from './components/ConsoleRadio';
 import { PlayView } from './components/PlayView';
+import { UnlockedSongsView } from './components/UnlockedSongsView';
+import { MasterSongListView } from './components/MasterSongListView';
+import { BandView } from './components/BandView';
 import { HistoryView } from './components/HistoryView';
 import { SongLaunchSheet } from './components/SongLaunchSheet';
 import { CalibrationSheet } from './components/CalibrationSheet';
@@ -27,7 +31,13 @@ const STORAGE_KEYS = {
   customSongs: 'fretline_custom_songs_v1',
   history: 'fretline_history_v1',
   completedSongs: 'fretline_completed_songs_v1',
+  favoriteSongs: 'fretline_favorite_songs_v1',
+  band: 'fretline_band_v1',
 };
+
+function songFavoriteKey(song: SongBlueprint): string {
+  return song.driveFileId ? driveSongKey(song.driveFileId) : song.id;
+}
 
 const DEFAULT_SETTINGS: AppSettings = {
   audioOffsetMs: 0,
@@ -86,6 +96,23 @@ export default function App() {
     return Array.from(new Set([...validStored, ...passedIds]));
   });
 
+  const [favoriteSongIds, setFavoriteSongIds] = useState<string[]>(() => {
+    const stored = readStorage<unknown>(STORAGE_KEYS.favoriteSongs, []);
+    return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string') : [];
+  });
+  const [band, setBand] = useState<BandProfile | null>(() => {
+    const stored = readStorage<Partial<BandProfile> | null>(STORAGE_KEYS.band, null);
+    if (!stored || typeof stored.name !== 'string' || !stored.name.trim()) return null;
+    return {
+      name: stored.name.trim(),
+      tagline: typeof stored.tagline === 'string' ? stored.tagline : '',
+      genre: typeof stored.genre === 'string' ? stored.genre : 'Classic Rock',
+      accentColor: typeof stored.accentColor === 'string' ? stored.accentColor : '#F59E0B',
+      emblem: stored.emblem ?? 'guitar',
+      formedAt: typeof stored.formedAt === 'number' ? stored.formedAt : Date.now(),
+    };
+  });
+
   // Shared Google Drive library state (used by Albums & Random Radio)
   const [driveTracks, setDriveTracks] = useState<DriveTrack[]>([]);
   const [driveLoading, setDriveLoading] = useState(false);
@@ -96,6 +123,7 @@ export default function App() {
   const [radioEnabled, setRadioEnabled] = useState(true);
   const [radioDockOpen, setRadioDockOpen] = useState(true);
   const [radioPlaying, setRadioPlaying] = useState(false);
+  const [masterPreviewActive, setMasterPreviewActive] = useState(false);
 
   const [selectedSong, setSelectedSong] = useState<SongBlueprint | null>(null);
   const [calibrationOpen, setCalibrationOpen] = useState(false);
@@ -160,9 +188,12 @@ export default function App() {
       if (calibrationOpen) {
         setCalibrationTab((prev) => (prev === 'sync' ? 'controller' : 'sync'));
       } else if (!selectedSong) {
-        setActiveTab((prev) =>
-          dir === 1 ? (prev === 'play' ? 'history' : 'play') : prev === 'history' ? 'play' : 'history'
-        );
+        const order: AppTab[] = ['play', 'songs', 'master', 'band', 'history'];
+        setActiveTab((prev) => {
+          const idx = order.indexOf(prev);
+          const next = (idx + dir + order.length) % order.length;
+          return order[next];
+        });
       }
     },
     onToggleSettings: () => setCalibrationOpen((prev) => !prev),
@@ -244,6 +275,44 @@ export default function App() {
     }
   }, [completedSongIds]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.favoriteSongs, JSON.stringify(favoriteSongIds));
+    } catch {
+      // ignore storage quota
+    }
+  }, [favoriteSongIds]);
+
+  useEffect(() => {
+    try {
+      if (band) {
+        localStorage.setItem(STORAGE_KEYS.band, JSON.stringify(band));
+      } else {
+        localStorage.removeItem(STORAGE_KEYS.band);
+      }
+    } catch {
+      // ignore storage quota
+    }
+  }, [band]);
+
+  const handleToggleFavorite = useCallback((songKey: string) => {
+    setFavoriteSongIds((prev) =>
+      prev.includes(songKey) ? prev.filter((id) => id !== songKey) : [...prev, songKey]
+    );
+  }, []);
+
+  const handleMoveFavorite = useCallback((songKey: string, dir: -1 | 1) => {
+    setFavoriteSongIds((prev) => {
+      const idx = prev.indexOf(songKey);
+      if (idx < 0) return prev;
+      const target = idx + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = prev.slice();
+      [next[idx], next[target]] = [next[target], next[idx]];
+      return next;
+    });
+  }, []);
+
   const playableCuratedSongs = useMemo(
     () => CURATED_LIBRARY.filter((s) => s.source !== 'youtube'),
     []
@@ -260,6 +329,14 @@ export default function App() {
     [driveTracks, customSongs, playableCuratedSongs, completedSongIds]
   );
 
+  const playedSongIds = useMemo(() => {
+    const ids = new Set<string>(completedSongIds);
+    for (const r of history) {
+      ids.add(r.songId);
+    }
+    return ids;
+  }, [completedSongIds, history]);
+
   const handleUpdateSettings = (patch: Partial<AppSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
   };
@@ -270,8 +347,14 @@ export default function App() {
 
   const handleLaunchGame = (song: SongBlueprint, difficulty: Difficulty, lanes: LaneCount) => {
     const ctx = findSongAlbumContext(albums, song);
-    if (ctx && !ctx.album.unlocked) return;
+    const favKey = songFavoriteKey(song);
+    const alreadyPlayed =
+      playedSongIds.has(favKey) ||
+      playedSongIds.has(song.id) ||
+      Boolean(ctx?.entry.completed);
+    if (ctx && !ctx.album.unlocked && !alreadyPlayed) return;
     setSelectedSong(null);
+    setMasterPreviewActive(false);
     setSessionUnlockBanner(null);
     setSettings((prev) => ({ ...prev, defaultDifficulty: difficulty, defaultLanes: lanes }));
     setActiveSession({ song, difficulty, lanes });
@@ -378,11 +461,58 @@ export default function App() {
             <PlayView
               albums={albums}
               history={history}
+              favoriteSongIds={favoriteSongIds}
               driveLoading={driveLoading}
               driveError={driveError}
               onRefreshDrive={() => void loadDriveLibrary()}
+              onToggleFavorite={handleToggleFavorite}
               onSongAnalyzed={handleSongAnalyzed}
               onSelectSong={(song) => setSelectedSong(song)}
+            />
+          ) : null}
+
+          {activeTab === 'songs' ? (
+            <UnlockedSongsView
+              albums={albums}
+              history={history}
+              playedSongIds={playedSongIds}
+              favoriteSongIds={favoriteSongIds}
+              onToggleFavorite={handleToggleFavorite}
+              onSongAnalyzed={handleSongAnalyzed}
+              onSelectSong={(song) => setSelectedSong(song)}
+              onGoToAlbums={() => setActiveTab('play')}
+            />
+          ) : null}
+
+          {activeTab === 'master' ? (
+            <MasterSongListView
+              albums={albums}
+              playedSongIds={playedSongIds}
+              favoriteSongIds={favoriteSongIds}
+              driveLoading={driveLoading}
+              driveError={driveError}
+              onRefreshDrive={() => void loadDriveLibrary()}
+              onToggleFavorite={handleToggleFavorite}
+              onSongAnalyzed={handleSongAnalyzed}
+              onSelectSong={(song) => setSelectedSong(song)}
+              onPreviewActiveChange={setMasterPreviewActive}
+            />
+          ) : null}
+
+          {activeTab === 'band' ? (
+            <BandView
+              band={band}
+              albums={albums}
+              history={history}
+              playedSongIds={playedSongIds}
+              favoriteSongIds={favoriteSongIds}
+              onSaveBand={setBand}
+              onDeleteBand={() => setBand(null)}
+              onToggleFavorite={handleToggleFavorite}
+              onMoveFavorite={handleMoveFavorite}
+              onSongAnalyzed={handleSongAnalyzed}
+              onSelectSong={(song) => setSelectedSong(song)}
+              onBrowseSongs={(tab) => setActiveTab(tab)}
             />
           ) : null}
 
@@ -399,8 +529,10 @@ export default function App() {
             <SongLaunchSheet
               song={selectedSong}
               albumContext={selectedSongAlbumCtx}
+              isFavorite={favoriteSongIds.includes(songFavoriteKey(selectedSong))}
               initialDifficulty={settings.defaultDifficulty}
               initialLanes={settings.defaultLanes}
+              onToggleFavorite={() => handleToggleFavorite(songFavoriteKey(selectedSong))}
               onClose={() => setSelectedSong(null)}
               onLaunch={handleLaunchGame}
             />
@@ -423,8 +555,8 @@ export default function App() {
         tracks={driveTracks}
         loading={driveLoading}
         enabled={radioEnabled}
-        dockOpen={radioDockOpen}
-        suspended={Boolean(activeSession)}
+        dockOpen={radioDockOpen && !masterPreviewActive}
+        suspended={Boolean(activeSession) || masterPreviewActive}
         onToggleEnabled={() => setRadioEnabled((prev) => !prev)}
         onCloseDock={() => setRadioDockOpen(false)}
         onStatusChange={handleRadioStatus}
