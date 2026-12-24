@@ -21,7 +21,7 @@ export type ControllerBrand =
   | 'handheld'
   | 'generic';
 
-export type ControllerPreset = 'triggers' | 'face' | 'guitar';
+export type ControllerPreset = 'triggers' | 'shifted' | 'face' | 'guitar';
 
 export interface AxisBinding {
   axis: number;
@@ -408,6 +408,30 @@ export function getPresetBinding(
     };
   }
 
+  if (preset === 'shifted') {
+    // Shifted HID / Bluetooth shoulder layout (common on BSP-D3 / DS4 clones where LT=Share/8, RT=Options/9, LB=6, RB=7)
+    return {
+      lanes: laneCount === 5 ? [8, 6, 9, 7, 0] : [8, 6, 9, 7],
+      altLanes: [
+        [14],
+        [4],
+        [15],
+        [5],
+        [2, 3],
+      ],
+      strumUp: null,
+      strumDown: null,
+      overdrive: 10,
+      pause: 11,
+      confirm: isNintendo ? 1 : 0,
+      back: isNintendo ? 0 : 1,
+      restart: 3,
+      leftBumper: 6,
+      rightBumper: 7,
+      whammyAxis: null,
+    };
+  }
+
   // Default 'triggers': LT, LB, RT, RB layout
   // L2/LT = Green, L1/LB = Red, R2/RT = Amber, R1/RB = Cobalt, A/Cross (or B on Nintendo) = Violet
   return {
@@ -768,9 +792,15 @@ export class GamepadPoller {
     }
     this.prevLaneState = nextLanes;
 
+    // Prevent any button bound to a fret lane (e.g., Share/8=LT, Options/9=RT) from firing action shortcuts
+    const laneButtonSet = new Set(binding.lanes.slice(0, laneCount).filter((idx) => idx >= 0));
+
     // Power Mode / Overdrive / Star Power (button, R3/RS fallback when unbound, or guitar tilt axis)
-    let odDown = isBtnDown(binding.overdrive);
-    if (!odDown && !config.customBinding && !binding.lanes.includes(11) && isBtnDown(11)) {
+    let odDown =
+      binding.overdrive !== null && !laneButtonSet.has(binding.overdrive)
+        ? isBtnDown(binding.overdrive)
+        : false;
+    if (!odDown && !config.customBinding && !laneButtonSet.has(11) && isBtnDown(11)) {
       odDown = true;
     }
     if (!odDown && brand === 'guitar' && activePad.axes.length >= 4 && activePad.axes[3] < -0.75) {
@@ -782,28 +812,34 @@ export class GamepadPoller {
     this.prevOverdrive = odDown;
 
     // Pause / Start / Options / Plus
-    const pauseDown = isBtnDown(binding.pause);
+    const pauseDown =
+      binding.pause !== null && !laneButtonSet.has(binding.pause)
+        ? isBtnDown(binding.pause)
+        : false;
     if (pauseDown && !this.prevPause) {
       events.onPause();
     }
     this.prevPause = pauseDown;
 
     // Confirm (pre-start / pause resume / results retry)
-    const confirmDown = isBtnDown(binding.confirm);
+    const confirmDown =
+      binding.confirm !== null && !laneButtonSet.has(binding.confirm)
+        ? isBtnDown(binding.confirm)
+        : false;
     if (confirmDown && !this.prevConfirm) {
       events.onConfirm();
     }
     this.prevConfirm = confirmDown;
 
     // Back / Return to List (B / Circle / Nintendo B / Red Fret)
-    const backDown = isBtnDown(backIdx);
+    const backDown = !laneButtonSet.has(backIdx) ? isBtnDown(backIdx) : false;
     if (backDown && !this.prevBack) {
       events.onBack?.();
     }
     this.prevBack = backDown;
 
     // Restart Song on pause/results (Y / Triangle / Nintendo X / Yellow Fret)
-    const restartDown = isBtnDown(restartIdx);
+    const restartDown = !laneButtonSet.has(restartIdx) ? isBtnDown(restartIdx) : false;
     if (restartDown && !this.prevRestart) {
       events.onRestart?.();
     }

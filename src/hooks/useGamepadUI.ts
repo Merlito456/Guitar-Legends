@@ -265,7 +265,7 @@ export function useGamepadUI(options: GamepadUIOptions) {
         optsRef.current.onSwitchTab(1);
       }
 
-      if (justPressed('start') || justPressed('actionY')) {
+      if ((justPressed('start') || justPressed('actionY')) && !inControllerTab) {
         markNavActive();
         optsRef.current.onToggleSettings();
       }
@@ -275,7 +275,7 @@ export function useGamepadUI(options: GamepadUIOptions) {
         optsRef.current.onToggleRadioPlay();
       }
 
-      if (justPressed('select')) {
+      if (justPressed('select') && !inControllerTab) {
         markNavActive();
         optsRef.current.onToggleRadioDock();
       }

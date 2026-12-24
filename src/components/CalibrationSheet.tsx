@@ -173,9 +173,17 @@ export function CalibrationSheet({
               } else {
                 const base = makeBase();
                 for (let i = 0; i < 4; i++) {
-                  base.lanes[i] = wizardDraftRef.current.lanes[i];
+                  const mappedBtn = wizardDraftRef.current.lanes[i];
+                  base.lanes[i] = mappedBtn;
                   base.laneAxes![i] = wizardDraftRef.current.laneAxes[i];
+                  if (mappedBtn >= 0) {
+                    if (base.overdrive === mappedBtn) base.overdrive = null;
+                    if (base.pause === mappedBtn) base.pause = null;
+                    if (base.back === mappedBtn) base.back = null;
+                    if (base.restart === mappedBtn) base.restart = null;
+                  }
                 }
+                base.altLanes = undefined;
                 onUpdateRef.current({ controller: { ...curCtrl, customBinding: base } });
                 wizardDraftRef.current = null;
                 setWizardStep(null);
@@ -190,6 +198,11 @@ export function CalibrationSheet({
             if (target.kind === 'lane') {
               base.lanes[target.index] = btnIdx;
               base.laneAxes![target.index] = null;
+              if (base.overdrive === btnIdx) base.overdrive = null;
+              if (base.pause === btnIdx) base.pause = null;
+              if (base.back === btnIdx) base.back = null;
+              if (base.restart === btnIdx) base.restart = null;
+              base.altLanes = undefined;
             } else if (target.kind === 'strumUp') {
               base.strumUp = btnIdx;
             } else if (target.kind === 'strumDown') {
@@ -248,9 +261,17 @@ export function CalibrationSheet({
               } else {
                 const base = makeBase();
                 for (let i = 0; i < 4; i++) {
-                  base.lanes[i] = wizardDraftRef.current.lanes[i];
+                  const mappedBtn = wizardDraftRef.current.lanes[i];
+                  base.lanes[i] = mappedBtn;
                   base.laneAxes![i] = wizardDraftRef.current.laneAxes[i];
+                  if (mappedBtn >= 0) {
+                    if (base.overdrive === mappedBtn) base.overdrive = null;
+                    if (base.pause === mappedBtn) base.pause = null;
+                    if (base.back === mappedBtn) base.back = null;
+                    if (base.restart === mappedBtn) base.restart = null;
+                  }
                 }
+                base.altLanes = undefined;
                 onUpdateRef.current({ controller: { ...curCtrl, customBinding: base } });
                 wizardDraftRef.current = null;
                 setWizardStep(null);
@@ -264,6 +285,7 @@ export function CalibrationSheet({
             const base = makeBase();
             base.lanes[target.index] = -1;
             base.laneAxes![target.index] = { axis: axisIdx, sign, rest };
+            base.altLanes = undefined;
             onUpdateRef.current({
               controller: {
                 ...curCtrl,
@@ -618,10 +640,11 @@ export function CalibrationSheet({
               {/* Preset Profile Selector */}
               <div className="space-y-1.5">
                 <p className="text-[11px] font-medium text-[#9DA5B8]">Layout profile</p>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   {(
                     [
                       { id: 'triggers', label: 'Triggers', desc: 'LT / LB / RT / RB' },
+                      { id: 'shifted', label: 'Shifted HID', desc: '8 / 6 / 9 / 7' },
                       { id: 'face', label: 'Face Pad', desc: 'D-Pad + A/B' },
                       { id: 'guitar', label: 'Guitar', desc: 'GH / RB Fret' },
                     ] as Array<{ id: ControllerPreset; label: string; desc: string }>
