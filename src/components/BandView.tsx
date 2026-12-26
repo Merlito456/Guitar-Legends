@@ -1,4 +1,4 @@
-import { useMemo, useState, type ComponentType } from 'react';
+import { useMemo, useState, type ComponentType, type CSSProperties } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -25,9 +25,10 @@ import type {
   PlayRecord,
   SongBlueprint,
 } from '../types/game';
-import { HERO_BG_ARENA } from '../data/library';
+import { CHAR_BG_BAND } from '../data/library';
 import { driveSongKey } from '../utils/albums';
 import { prepareEntryBlueprint } from '../utils/prepareEntry';
+import { AnimatedCharacterBackdrop } from './AnimatedCharacterBackdrop';
 
 interface BandViewProps {
   band: BandProfile | null;
@@ -254,29 +255,22 @@ export function BandView({
   const stageAccent = band?.accentColor ?? accentColor;
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#07080C]">
-      {/* Dynamic stage backdrop with subtle band-color aura */}
-      <div className="fixed inset-0 z-0 pointer-events-none" aria-hidden="true">
-        <img
-          src={HERO_BG_ARENA}
-          alt=""
-          referrerPolicy="no-referrer"
-          className="w-full h-full object-cover object-center scale-105 opacity-60"
-        />
-        <div
-          className="absolute inset-0 opacity-22 transition-colors duration-300"
-          style={{
-            background: `radial-gradient(circle at 20% 22%, ${stageAccent}, transparent 58%)`,
-          }}
-        />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#07080C]/92 via-[#07080C]/78 to-[#07080C]/68" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#07080C] via-[#07080C]/70 to-[#07080C]/50" />
-      </div>
+    <div
+      style={{ '--stage-accent': stageAccent } as CSSProperties}
+      className="relative h-full w-full overflow-hidden bg-[#07080C]"
+    >
+      {/* Dynamic animated band stage backdrop tinted with the band's chosen stage color */}
+      <AnimatedCharacterBackdrop
+        imageSrc={CHAR_BG_BAND}
+        accentColor={stageAccent}
+        scrim="list"
+        intensity={showForm ? 'calm' : 'groove'}
+      />
 
       <div className="relative z-10 h-full android-scroll px-safe">
-        <div className="mx-auto w-full max-w-[1440px] px-3.5 sm:px-6 pt-16 sm:pt-22 pb-24 space-y-5 sm:space-y-6">
+        <div className="page-scroll-pad mx-auto w-full max-w-[1440px] px-3.5 sm:px-6 space-y-5 sm:space-y-6">
           {showForm ? (
-            <div className="max-w-xl mx-auto rounded-2xl bg-[#0B0C10]/84 backdrop-blur-xl border border-white/[0.1] p-5 sm:p-7 space-y-5 shadow-[0_20px_50px_rgba(0,0,0,0.55)]">
+            <div className="stage-panel max-w-xl mx-auto rounded-2xl bg-[#0B0C10]/84 backdrop-blur-xl border border-white/[0.1] p-5 sm:p-7 space-y-5 shadow-[0_20px_50px_rgba(0,0,0,0.55)]">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3.5 min-w-0">
                   <div
@@ -309,7 +303,7 @@ export function BandView({
                       setConfirmDisband(false);
                     }}
                     aria-label="Cancel editing"
-                    className="w-9 h-9 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.08] shrink-0"
+                    className="stage-btn-icon w-9 h-9 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/[0.08] shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -474,7 +468,7 @@ export function BandView({
 
                   <button
                     type="submit"
-                    className="h-10 px-5 rounded-full text-[#07080C] font-semibold text-sm active:scale-95 transition-transform"
+                    className="stage-btn-primary h-10 px-5 rounded-full text-[#07080C] font-semibold text-sm"
                     style={{ backgroundColor: accentColor }}
                   >
                     {band ? 'Save Band' : 'Create Band'}
@@ -485,7 +479,7 @@ export function BandView({
           ) : (
             <>
               {/* Band Hero Header */}
-              <section className="rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.09] p-4 sm:p-6">
+              <section className="stage-panel rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.09] p-4 sm:p-6">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div className="flex items-start sm:items-center gap-4 min-w-0">
                     <div
@@ -521,7 +515,7 @@ export function BandView({
                         type="button"
                         disabled={Boolean(busyKey)}
                         onClick={() => void handleOpenItem(nextPlayable)}
-                        className="h-9 sm:h-10 px-4 sm:px-5 rounded-full text-[#07080C] font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5 active:scale-95 transition-transform disabled:opacity-50"
+                        className="stage-btn-primary h-9 sm:h-10 px-4 sm:px-5 rounded-full text-[#07080C] font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5 disabled:opacity-50"
                         style={{ backgroundColor: band.accentColor }}
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
@@ -534,7 +528,7 @@ export function BandView({
                     <button
                       type="button"
                       onClick={() => onBrowseSongs('master')}
-                      className="h-9 sm:h-10 px-3.5 rounded-full bg-white/[0.1] hover:bg-white/[0.17] border border-white/[0.12] text-[#F4F5F7] text-xs sm:text-sm font-medium inline-flex items-center gap-1.5"
+                      className="stage-btn-secondary h-9 sm:h-10 px-3.5 rounded-full bg-white/[0.1] hover:bg-white/[0.17] border border-white/[0.12] text-[#F4F5F7] text-xs sm:text-sm font-medium inline-flex items-center gap-1.5"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       Add Songs
@@ -544,7 +538,7 @@ export function BandView({
                       type="button"
                       onClick={openEditor}
                       aria-label="Edit band"
-                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.12] text-white/85 flex items-center justify-center"
+                      className="stage-btn-icon w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.12] text-white/85 flex items-center justify-center"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
@@ -581,7 +575,7 @@ export function BandView({
               ) : null}
 
               {/* Band Setlist Panel (Favorite Songs) */}
-              <section className="rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08] overflow-hidden">
+              <section className="stage-panel rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08]">
                 <div className="px-3.5 sm:px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <Heart className="w-4 h-4 text-[#F43F5E] fill-[#F43F5E] shrink-0" />
@@ -607,14 +601,15 @@ export function BandView({
                       <button
                         type="button"
                         onClick={() => onBrowseSongs('play')}
-                        className="h-9 px-4 rounded-full bg-[#F4F5F7] text-[#07080C] text-xs font-semibold"
+                        className="stage-btn-primary h-9 px-4 rounded-full text-[#07080C] text-xs font-semibold"
+                        style={{ backgroundColor: band.accentColor }}
                       >
                         Browse Albums
                       </button>
                       <button
                         type="button"
                         onClick={() => onBrowseSongs('master')}
-                        className="h-9 px-4 rounded-full bg-white/[0.1] border border-white/[0.12] text-[#F4F5F7] text-xs font-medium"
+                        className="stage-btn-secondary h-9 px-4 rounded-full bg-white/[0.1] border border-white/[0.12] text-[#F4F5F7] text-xs font-medium"
                       >
                         Open Master List
                       </button>
@@ -628,29 +623,38 @@ export function BandView({
                       return (
                         <div
                           key={entry.key}
-                          className={`flex items-center pr-2 sm:pr-2.5 transition-colors ${
-                            canLaunch
-                              ? 'hover:bg-white/[0.05] active:bg-white/[0.08]'
-                              : 'opacity-55'
+                          style={{ '--row-i': idx } as CSSProperties}
+                          className={`stage-row group flex items-center pr-2 sm:pr-2.5 ${
+                            canLaunch ? '' : 'opacity-55'
                           }`}
                         >
                           <button
                             type="button"
                             disabled={!canLaunch || Boolean(busyKey)}
                             onClick={() => void handleOpenItem(item)}
-                            className={`flex-1 min-w-0 pl-3.5 sm:pl-4 pr-2 py-2.5 flex items-center gap-3 text-left min-h-[56px] ${
+                            className={`relative z-10 flex-1 min-w-0 pl-3.5 sm:pl-4 pr-2 py-2.5 flex items-center gap-3 text-left min-h-[56px] ${
                               canLaunch ? '' : 'cursor-not-allowed'
                             }`}
                           >
                             <div className="w-6 text-center shrink-0">
                               {!canLaunch ? (
                                 <Lock className="w-3.5 h-3.5 text-white/45 mx-auto" />
-                              ) : entry.completed ? (
-                                <CheckCircle2 className="w-3.5 h-3.5 text-[#22C55E] mx-auto" />
                               ) : (
-                                <span className="font-mono-num text-[11px] text-white/55">
-                                  {String(idx + 1).padStart(2, '0')}
-                                </span>
+                                <>
+                                  <span className="group-hover:hidden flex items-center justify-center">
+                                    {entry.completed ? (
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-[#22C55E] mx-auto" />
+                                    ) : (
+                                      <span className="font-mono-num text-[11px] text-white/55">
+                                        {String(idx + 1).padStart(2, '0')}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <Play
+                                    className="hidden group-hover:inline-block w-3.5 h-3.5 fill-current mx-auto"
+                                    style={{ color: band.accentColor }}
+                                  />
+                                </>
                               )}
                             </div>
 
@@ -660,7 +664,7 @@ export function BandView({
                                   src={entry.coverUrl}
                                   alt=""
                                   referrerPolicy="no-referrer"
-                                  className="w-full h-full object-cover"
+                                  className="stage-cover-zoom w-full h-full object-cover"
                                 />
                               ) : (
                                 <Disc3 className="w-4 h-4 text-white/40" />
@@ -668,7 +672,7 @@ export function BandView({
                             </div>
 
                             <div className="min-w-0 flex-1 space-y-0.5">
-                              <p className="text-[13px] sm:text-sm font-semibold text-[#F4F5F7] truncate">
+                              <p className="text-[13px] sm:text-sm font-semibold text-[#F4F5F7] group-hover:text-white transition-colors truncate">
                                 {entry.title}
                               </p>
                               {isBusy ? (
@@ -705,7 +709,7 @@ export function BandView({
                               ) : best ? (
                                 <>
                                   <div
-                                    className={`font-display text-lg font-bold leading-none ${
+                                    className={`stage-grade-badge font-display text-lg font-bold leading-none ${
                                       best.failed || best.grade === 'F'
                                         ? 'text-[#F87171]'
                                         : 'text-[#F59E0B]'
@@ -726,13 +730,13 @@ export function BandView({
                           </button>
 
                           {setlistItems.length > 1 ? (
-                            <div className="flex flex-col shrink-0">
+                            <div className="relative z-10 flex flex-col shrink-0">
                               <button
                                 type="button"
                                 disabled={idx === 0}
                                 onClick={() => onMoveFavorite(entry.key, -1)}
                                 aria-label={`Move ${entry.title} up in setlist`}
-                                className="w-7 h-5 flex items-center justify-center text-white/40 hover:text-white disabled:opacity-20"
+                                className="w-7 h-5 flex items-center justify-center text-white/40 hover:text-white active:scale-90 transition-all disabled:opacity-20"
                               >
                                 <ArrowUp className="w-3 h-3" />
                               </button>
@@ -741,7 +745,7 @@ export function BandView({
                                 disabled={idx === setlistItems.length - 1}
                                 onClick={() => onMoveFavorite(entry.key, 1)}
                                 aria-label={`Move ${entry.title} down in setlist`}
-                                className="w-7 h-5 flex items-center justify-center text-white/40 hover:text-white disabled:opacity-20"
+                                className="w-7 h-5 flex items-center justify-center text-white/40 hover:text-white active:scale-90 transition-all disabled:opacity-20"
                               >
                                 <ArrowDown className="w-3 h-3" />
                               </button>
@@ -753,9 +757,9 @@ export function BandView({
                             onClick={() => onToggleFavorite(entry.key)}
                             aria-label={`Remove ${entry.title} from band setlist`}
                             aria-pressed={true}
-                            className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-[#F43F5E] hover:bg-[#F43F5E]/15 transition-colors active:scale-90"
+                            className="stage-btn-icon relative z-10 w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-[#F43F5E] hover:bg-[#F43F5E]/15"
                           >
-                            <Heart className="w-4 h-4 fill-current" />
+                            <Heart className="w-4 h-4 fill-current stage-heart-pop" />
                           </button>
                         </div>
                       );

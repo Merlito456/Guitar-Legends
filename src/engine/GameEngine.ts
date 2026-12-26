@@ -358,24 +358,30 @@ export class GuitarGameEngine {
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
     const isLandscapePhone = this.width > this.height && this.height < 520;
-    const isWide = this.width > 640;
+    const isDesktop = this.width >= 1024;
+    const isWide = this.width >= 640;
     this.isLandscapePhone = isLandscapePhone;
     this.centerX = this.width / 2;
 
     if (isLandscapePhone) {
-      this.horizonY = this.height * 0.22;
-      this.hitLineY = this.height - Math.max(66, this.height * 0.175);
-      this.bottomWidth = Math.min(620, this.width * 0.58);
+      this.horizonY = this.height * 0.27;
+      this.hitLineY = this.height - Math.max(64, this.height * 0.17);
+      this.bottomWidth = Math.min(620, this.width * 0.60);
       this.topWidth = this.bottomWidth * 0.36;
+    } else if (isDesktop) {
+      this.horizonY = this.height * 0.38;
+      this.hitLineY = this.height - Math.max(94, this.height * 0.13);
+      this.bottomWidth = Math.min(640, this.width * 0.50);
+      this.topWidth = this.bottomWidth * 0.42;
     } else if (isWide) {
       this.horizonY = this.height * 0.38;
-      this.hitLineY = this.height - Math.max(96, this.height * 0.13);
+      this.hitLineY = this.height - Math.max(96, this.height * 0.135);
       this.bottomWidth = Math.min(580, this.width * 0.62);
       this.topWidth = this.bottomWidth * 0.42;
     } else {
-      this.horizonY = this.height * 0.40;
-      this.hitLineY = this.height - Math.max(92, this.height * 0.135);
-      this.bottomWidth = this.width * 0.96;
+      this.horizonY = this.height * 0.38;
+      this.hitLineY = this.height - Math.max(92, this.height * 0.14);
+      this.bottomWidth = Math.min(560, this.width * 0.94);
       this.topWidth = this.bottomWidth * 0.44;
     }
   }
@@ -390,7 +396,7 @@ export class GuitarGameEngine {
     }
   }
 
-  public start(skipCountdown = false) {
+  public start(skipCountdown = false, countdownDurationMs = 5000) {
     this.score = 0;
     this.combo = 0;
     this.maxCombo = 0;
@@ -420,7 +426,7 @@ export class GuitarGameEngine {
       this.chart.notes[i].sustainProgress = 0;
     }
 
-    if (skipCountdown) {
+    if (skipCountdown || countdownDurationMs <= 50) {
       this.pausedFromCountdown = false;
       this.countdownValue = 0;
       this.countdownRemainingMs = 0;
@@ -428,11 +434,12 @@ export class GuitarGameEngine {
       this.clock.start(0);
       crowdAudio.startBed();
     } else {
+      const clampedMs = Math.max(250, Math.round(countdownDurationMs));
       this.pausedFromCountdown = false;
       this.phase = 'countdown';
-      this.countdownValue = 5;
-      this.countdownRemainingMs = 5000;
-      this.countdownEndMs = performance.now() + 5000;
+      this.countdownValue = Math.max(1, Math.ceil(clampedMs / 1000));
+      this.countdownRemainingMs = clampedMs;
+      this.countdownEndMs = performance.now() + clampedMs;
       this.clock.seek(0);
     }
 

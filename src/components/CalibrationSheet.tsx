@@ -544,6 +544,18 @@ export function CalibrationSheet({
                     className="w-4 h-4 accent-[#F59E0B]"
                   />
                 </label>
+                <label className="flex items-center justify-between py-2 min-h-[40px] cursor-pointer">
+                  <div>
+                    <span className="text-xs text-[#F4F5F7] block">Lyrics auto-captions</span>
+                    <span className="text-[10px] text-[#7D8599]">Show synced lyrics in players and gameplay</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.captionsEnabled}
+                    onChange={(e) => onUpdate({ captionsEnabled: e.target.checked })}
+                    className="w-4 h-4 accent-[#F59E0B]"
+                  />
+                </label>
               </div>
             </div>
           ) : (

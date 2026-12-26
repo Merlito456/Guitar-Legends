@@ -1,6 +1,6 @@
 import type { AlbumSongEntry, SongBlueprint } from '../types/game';
 import { analyzeLocalGuitarFile } from '../engine/localAudioAnalyzer';
-import { driveSongKey } from './albums';
+import { DEFAULT_ARTIST, driveSongKey } from './albums';
 
 export interface PrepareEntryProgress {
   stage: string;
@@ -61,7 +61,7 @@ export async function prepareEntryBlueprint(
     ...result.blueprint,
     id: driveSongKey(track.id),
     title: track.title,
-    artist: track.folderTitle || 'Google Drive',
+    artist: DEFAULT_ARTIST,
     driveFileId: track.id,
   };
 }

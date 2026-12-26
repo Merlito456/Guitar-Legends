@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   CheckCircle2,
   ChevronRight,
@@ -16,7 +16,8 @@ import type {
   SongBlueprint,
 } from '../types/game';
 import { analyzeLocalGuitarFile } from '../engine/localAudioAnalyzer';
-import { driveSongKey } from '../utils/albums';
+import { DEFAULT_ARTIST, driveSongKey } from '../utils/albums';
+import { AnimatedCharacterBackdrop } from './AnimatedCharacterBackdrop';
 
 interface PlayViewProps {
   albums: AlbumSummary[];
@@ -173,7 +174,7 @@ export function PlayView({
         ...result.blueprint,
         id: driveSongKey(track.id),
         title: track.title,
-        artist: track.folderTitle || 'Google Drive',
+        artist: DEFAULT_ARTIST,
         driveFileId: track.id,
       };
       onSongAnalyzed(blueprint);
@@ -198,31 +199,21 @@ export function PlayView({
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#07080C]">
-      {/* Full-bleed cross-fading PS5-style dynamic hero backdrop */}
-      <div className="fixed inset-0 z-0 pointer-events-none">
-        {albums.map((album) => {
-          const isActive = selectedAlbum?.id === album.id;
-          return (
-            <img
-              key={album.id}
-              src={album.heroUrl}
-              alt=""
-              aria-hidden="true"
-              referrerPolicy="no-referrer"
-              className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-500 ${
-                isActive ? (album.unlocked ? 'opacity-100' : 'opacity-45 grayscale') : 'opacity-0'
-              }`}
-            />
-          );
-        })}
-        {/* Console-grade measured contrast scrims for crisp readability */}
-        <div className="absolute inset-0 bg-gradient-to-r from-[#07080C]/92 via-[#07080C]/60 to-[#07080C]/20" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#07080C] via-[#07080C]/45 to-[#07080C]/35" />
-      </div>
+      {/* Full-bleed cross-fading animated character stage backdrop */}
+      <AnimatedCharacterBackdrop
+        layers={albums.map((album) => ({
+          id: album.id,
+          src: album.heroUrl,
+          active: selectedAlbum?.id === album.id,
+          dimmed: !album.unlocked,
+        }))}
+        scrim="hero"
+        intensity={selectedAlbum?.unlocked ? 'groove' : 'calm'}
+      />
 
       {/* Scrollable full-viewport PS5 canvas (compact Android proportions) */}
       <div className="relative z-10 h-full android-scroll px-safe">
-        <div className="mx-auto w-full max-w-[1440px] px-3.5 sm:px-6 pt-15 sm:pt-20 pb-22 space-y-4 sm:space-y-8">
+        <div className="page-scroll-pad mx-auto w-full max-w-[1440px] px-3.5 sm:px-6 space-y-4 sm:space-y-8">
           {/* Upper Horizontal Album Tile Ribbon */}
           {albums.length > 0 ? (
             <div className="flex items-center gap-2.5 sm:gap-3.5 overflow-x-auto pb-1.5 pt-1 -mx-3.5 px-3.5 sm:mx-0 sm:px-0 no-scrollbar snap-x snap-mandatory">
@@ -237,13 +228,13 @@ export function PlayView({
                       setTracklistMode('album');
                     }}
                     aria-label={`${album.title}${album.unlocked ? '' : ' (Locked)'}`}
-                    className="snap-start shrink-0 flex flex-col items-start gap-1.5 text-left group focus-visible:outline-none"
+                    className="stage-album-tile snap-start shrink-0 flex flex-col items-start gap-1.5 text-left group focus-visible:outline-none"
                   >
                     <div
-                      className={`relative rounded-xl overflow-hidden bg-[#13151B] transition-all duration-200 ${
+                      className={`stage-album-art relative rounded-xl bg-[#13151B] transition-all duration-200 ${
                         isSelected
-                          ? 'w-[62px] h-[62px] sm:w-[86px] sm:h-[86px] ring-2 ring-[#F4F5F7] shadow-[0_10px_24px_rgba(0,0,0,0.6)] scale-[1.03]'
-                          : 'w-[52px] h-[52px] sm:w-[72px] sm:h-[72px] ring-1 ring-white/[0.12] opacity-65 group-hover:opacity-95'
+                          ? 'w-[62px] h-[62px] sm:w-[86px] sm:h-[86px] ring-2 ring-[#F59E0B] shadow-[0_12px_28px_rgba(245,158,11,0.28)] scale-[1.03]'
+                          : 'w-[52px] h-[52px] sm:w-[72px] sm:h-[72px] ring-1 ring-white/[0.12] opacity-65 group-hover:opacity-95 group-hover:ring-[#F59E0B]/45'
                       }`}
                     >
                       <img
@@ -355,7 +346,7 @@ export function PlayView({
                       <button
                         type="button"
                         onClick={() => setSelectedAlbumId(prevAlbum.id)}
-                        className="h-9 sm:h-10 px-4 sm:px-5 rounded-full bg-[#F4F5F7] text-[#07080C] hover:bg-white font-semibold text-xs sm:text-sm flex items-center gap-1.5 transition-transform active:scale-[0.97] whitespace-nowrap shrink-0"
+                        className="stage-btn-primary h-9 sm:h-10 px-4 sm:px-5 rounded-full bg-[#F59E0B] text-[#07080C] font-semibold text-xs sm:text-sm flex items-center gap-1.5 whitespace-nowrap shrink-0"
                       >
                         Go to {prevAlbum.title}
                         <ChevronRight className="w-3.5 h-3.5" />
@@ -364,7 +355,8 @@ export function PlayView({
                       <button
                         type="button"
                         onClick={() => setSelectedAlbumId(nextAlbum.id)}
-                        className="h-9 sm:h-10 px-4 sm:px-5 rounded-full bg-[#22C55E] text-[#07080C] hover:bg-[#4ADE80] font-semibold text-xs sm:text-sm flex items-center gap-1.5 transition-transform active:scale-[0.97] whitespace-nowrap shrink-0"
+                        className="stage-btn-primary h-9 sm:h-10 px-4 sm:px-5 rounded-full bg-[#22C55E] text-[#07080C] font-semibold text-xs sm:text-sm flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                        style={{ '--stage-accent': '#22C55E' } as CSSProperties}
                       >
                         Open {nextAlbum.title}
                         <ChevronRight className="w-3.5 h-3.5" />
@@ -374,7 +366,7 @@ export function PlayView({
                         type="button"
                         disabled={Boolean(busyKey)}
                         onClick={() => void handleOpenEntry(selectedAlbum, nextUnplayed)}
-                        className="h-9 sm:h-10 px-4 sm:px-5 rounded-full bg-[#F4F5F7] text-[#07080C] hover:bg-white font-semibold text-xs sm:text-sm flex items-center gap-1.5 transition-transform active:scale-[0.97] disabled:opacity-55 whitespace-nowrap shrink-0"
+                        className="stage-btn-primary h-9 sm:h-10 px-4 sm:px-5 rounded-full bg-[#F59E0B] text-[#07080C] font-semibold text-xs sm:text-sm flex items-center gap-1.5 disabled:opacity-55 whitespace-nowrap shrink-0"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
                         {busyKey === nextUnplayed.key
@@ -388,7 +380,7 @@ export function PlayView({
                       onClick={() =>
                         tracklistRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
                       }
-                      className="h-9 sm:h-10 px-3.5 sm:px-4 rounded-full bg-white/[0.12] hover:bg-white/[0.18] backdrop-blur-md text-[#F4F5F7] border border-white/[0.12] font-medium text-xs sm:text-sm flex items-center gap-1.5 transition-colors active:scale-[0.97] whitespace-nowrap shrink-0"
+                      className="stage-btn-secondary h-9 sm:h-10 px-3.5 sm:px-4 rounded-full bg-white/[0.11] hover:bg-white/[0.17] backdrop-blur-md text-[#F4F5F7] border border-white/[0.14] font-medium text-xs sm:text-sm flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     >
                       <ListMusic className="w-3.5 h-3.5" />
                       Tracklist
@@ -399,7 +391,7 @@ export function PlayView({
                       disabled={driveLoading || Boolean(busyKey)}
                       onClick={onRefreshDrive}
                       aria-label="Refresh Drive library"
-                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.15] backdrop-blur-md text-white/85 border border-white/[0.12] flex items-center justify-center transition-colors active:scale-95 disabled:opacity-40 shrink-0"
+                      className="stage-btn-icon w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.15] backdrop-blur-md text-white/85 border border-white/[0.12] flex items-center justify-center disabled:opacity-40 shrink-0"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${driveLoading ? 'animate-spin' : ''}`} />
                     </button>
@@ -424,7 +416,7 @@ export function PlayView({
 
                 {/* Right Frosted Activity Card */}
                 <div className="md:col-span-5">
-                  <div className="rounded-2xl bg-white/[0.07] backdrop-blur-xl border border-white/[0.12] p-3.5 sm:p-5 space-y-3">
+                  <div className="stage-panel rounded-2xl bg-[#0B0C10]/62 backdrop-blur-xl border border-white/[0.11] p-3.5 sm:p-5 space-y-3">
                     <div className="flex items-end justify-between gap-3">
                       <div>
                         <p className="text-[11px] font-medium text-white/60">Progress</p>
@@ -495,7 +487,7 @@ export function PlayView({
               {/* Frosted Tracklist Panel */}
               <section
                 ref={tracklistRef}
-                className="rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08] overflow-hidden"
+                className="stage-panel rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08]"
               >
                 <div className="px-3.5 sm:px-4 py-2.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -554,42 +546,48 @@ export function PlayView({
                     {(tracklistMode === 'favorites'
                       ? favoriteEntries
                       : selectedAlbum.songs.map((entry) => ({ album: selectedAlbum, entry }))
-                    ).map(({ album, entry }) => {
+                    ).map(({ album, entry }, idx) => {
                       const best = bestScoreFor(entry);
                       const isBusy = busyKey === entry.key;
                       const locked = !album.unlocked;
                       const isFav = favoriteSet.has(entry.key);
                       return (
                         <div
-                          key={`${album.id}-${entry.key}`}
-                          className={`flex items-center pr-2 sm:pr-2.5 transition-colors ${
-                            locked
-                              ? 'opacity-50'
-                              : 'hover:bg-white/[0.05] active:bg-white/[0.08]'
+                          key={`${album.id}-${tracklistMode}-${entry.key}`}
+                          style={{ '--row-i': idx } as CSSProperties}
+                          className={`stage-row group flex items-center pr-2 sm:pr-2.5 ${
+                            locked ? 'opacity-50' : ''
                           }`}
                         >
                           <button
                             type="button"
                             disabled={locked || Boolean(busyKey)}
                             onClick={() => void handleOpenEntry(album, entry)}
-                            className={`flex-1 min-w-0 pl-3.5 sm:pl-4 pr-2 py-2.5 flex items-center gap-3 text-left min-h-[50px] ${
+                            className={`relative z-10 flex-1 min-w-0 pl-3.5 sm:pl-4 pr-2 py-2.5 flex items-center gap-3 text-left min-h-[52px] ${
                               locked ? 'cursor-not-allowed' : ''
                             }`}
                           >
                             <div className="w-6 text-center shrink-0">
                               {locked ? (
                                 <Lock className="w-3.5 h-3.5 text-white/45 mx-auto" />
-                              ) : entry.completed ? (
-                                <CheckCircle2 className="w-3.5 h-3.5 text-[#22C55E] mx-auto" />
                               ) : (
-                                <span className="font-mono-num text-[11px] text-white/50">
-                                  {String(entry.trackNumber).padStart(2, '0')}
-                                </span>
+                                <>
+                                  <span className="group-hover:hidden">
+                                    {entry.completed ? (
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-[#22C55E] mx-auto" />
+                                    ) : (
+                                      <span className="font-mono-num text-[11px] text-white/50">
+                                        {String(entry.trackNumber).padStart(2, '0')}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <Play className="hidden group-hover:block w-3.5 h-3.5 text-[#F59E0B] fill-current mx-auto" />
+                                </>
                               )}
                             </div>
 
                             <div className="min-w-0 flex-1 space-y-0.5">
-                              <p className="text-[13px] sm:text-sm font-semibold text-[#F4F5F7] truncate">
+                              <p className="text-[13px] sm:text-sm font-semibold text-[#F4F5F7] group-hover:text-white truncate transition-colors">
                                 {entry.title}
                               </p>
                               {isBusy ? (
@@ -626,7 +624,7 @@ export function PlayView({
                                 <span className="text-[11px] text-white/40">Locked</span>
                               ) : best ? (
                                 <>
-                                  <div className="font-display text-lg font-bold text-[#F59E0B] leading-none">
+                                  <div className="stage-grade-badge font-display text-lg font-bold text-[#F59E0B] leading-none">
                                     {best.grade}
                                   </div>
                                   <div className="text-[10px] text-white/60 font-mono-num mt-0.5">
@@ -636,9 +634,9 @@ export function PlayView({
                               ) : entry.completed ? (
                                 <span className="text-[11px] font-semibold text-[#4ADE80]">Cleared</span>
                               ) : entry.blueprint ? (
-                                <span className="text-[11px] font-semibold text-[#F4F5F7]">Ready</span>
+                                <span className="text-[11px] font-semibold text-[#F4F5F7] group-hover:text-[#FBBF24] transition-colors">Ready</span>
                               ) : (
-                                <span className="text-[11px] font-medium text-white/65">Play</span>
+                                <span className="text-[11px] font-medium text-white/65 group-hover:text-[#FBBF24] transition-colors">Play</span>
                               )}
                             </div>
                           </button>
@@ -648,13 +646,13 @@ export function PlayView({
                             onClick={() => onToggleFavorite(entry.key)}
                             aria-label={isFav ? `Remove ${entry.title} from favorites` : `Add ${entry.title} to favorites`}
                             aria-pressed={isFav}
-                            className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-colors active:scale-90 ${
+                            className={`stage-btn-icon relative z-10 w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
                               isFav
                                 ? 'text-[#F43F5E] hover:bg-[#F43F5E]/15'
                                 : 'text-white/40 hover:text-white/85 hover:bg-white/[0.08]'
                             }`}
                           >
-                            <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                            <Heart key={isFav ? 'on' : 'off'} className={`w-4 h-4 ${isFav ? 'fill-current stage-heart-pop' : ''}`} />
                           </button>
                         </div>
                       );

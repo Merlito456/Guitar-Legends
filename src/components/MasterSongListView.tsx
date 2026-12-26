@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   CheckCircle2,
   Disc3,
@@ -11,6 +11,7 @@ import {
   Search,
   SkipBack,
   SkipForward,
+  Subtitles,
   Volume2,
   VolumeX,
   X,
@@ -20,10 +21,13 @@ import type {
   AlbumSummary,
   SongBlueprint,
 } from '../types/game';
-import { HERO_BG_ARENA } from '../data/library';
+import { CHAR_BG_PRODUCER } from '../data/library';
 import { driveSongKey } from '../utils/albums';
 import { synthAudio } from '../engine/synthAudio';
 import { prepareEntryBlueprint } from '../utils/prepareEntry';
+import { AnimatedCharacterBackdrop } from './AnimatedCharacterBackdrop';
+import { LyricsCaptionBar } from './LyricsCaptionBar';
+import { useSongLyrics } from '../hooks/useSongLyrics';
 
 interface MasterSongListViewProps {
   albums: AlbumSummary[];
@@ -31,8 +35,10 @@ interface MasterSongListViewProps {
   favoriteSongIds: string[];
   driveLoading: boolean;
   driveError: string | null;
+  captionsEnabled: boolean;
   onRefreshDrive: () => void;
   onToggleFavorite: (key: string) => void;
+  onToggleCaptions: () => void;
   onSongAnalyzed: (song: SongBlueprint) => void;
   onSelectSong: (song: SongBlueprint) => void;
   onPreviewActiveChange: (active: boolean) => void;
@@ -60,8 +66,10 @@ export function MasterSongListView({
   favoriteSongIds,
   driveLoading,
   driveError,
+  captionsEnabled,
   onRefreshDrive,
   onToggleFavorite,
+  onToggleCaptions,
   onSongAnalyzed,
   onSelectSong,
   onPreviewActiveChange,
@@ -128,6 +136,16 @@ export function MasterSongListView({
     () => (activeKey ? masterItems.find((i) => i.entry.key === activeKey) ?? null : null),
     [masterItems, activeKey]
   );
+
+  const activeDriveId = activeItem?.entry.driveTrack?.id ?? activeItem?.entry.blueprint?.driveFileId ?? null;
+  const lyricsState = useSongLyrics({
+    trackId: activeDriveId,
+    ext: activeItem?.entry.driveTrack?.ext ?? activeItem?.entry.ext ?? 'mp3',
+    title: activeItem?.entry.title,
+    durationSec: durationSec || activeItem?.entry.durationSec,
+    enabled: Boolean(activeItem && captionsEnabled && activeDriveId),
+    autoCaption: false,
+  });
 
   const clearSynthTimer = useCallback(() => {
     if (synthTimerRef.current !== null) {
@@ -426,21 +444,18 @@ export function MasterSongListView({
         }}
       />
 
-      <div className="fixed inset-0 z-0 pointer-events-none" aria-hidden="true">
-        <img
-          src={HERO_BG_ARENA}
-          alt=""
-          referrerPolicy="no-referrer"
-          className="w-full h-full object-cover object-center scale-105 opacity-55"
-        />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#07080C]/94 via-[#07080C]/82 to-[#07080C]/72" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#07080C] via-[#07080C]/72 to-[#07080C]/52" />
-      </div>
+      <AnimatedCharacterBackdrop
+        imageSrc={CHAR_BG_PRODUCER}
+        scrim="list"
+        showEq
+        eqActive={isPlaying}
+        intensity={isPlaying ? 'groove' : 'calm'}
+      />
 
       <div className="relative z-10 h-full android-scroll px-safe">
         <div
-          className={`mx-auto w-full max-w-[1440px] px-3.5 sm:px-6 pt-16 sm:pt-22 space-y-4 sm:space-y-5 ${
-            activeItem ? 'pb-36' : 'pb-24'
+          className={`page-scroll-pad mx-auto w-full max-w-[1440px] px-3.5 sm:px-6 space-y-4 sm:space-y-5 ${
+            activeItem ? '!pb-40 sm:!pb-36' : ''
           }`}
         >
           {/* Header & Filters */}
@@ -525,7 +540,7 @@ export function MasterSongListView({
                 disabled={driveLoading}
                 onClick={onRefreshDrive}
                 aria-label="Refresh Drive library"
-                className="w-9 h-9 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.1] text-white/80 flex items-center justify-center shrink-0 disabled:opacity-40"
+                className="stage-btn-icon w-9 h-9 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.1] text-white/80 flex items-center justify-center shrink-0 disabled:opacity-40"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${driveLoading ? 'animate-spin' : ''}`} />
               </button>
@@ -545,23 +560,23 @@ export function MasterSongListView({
           ) : null}
 
           {masterItems.length === 0 ? (
-            <div className="rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08] px-6 py-14 text-center space-y-2.5">
+            <div className="stage-panel rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08] px-6 py-14 text-center space-y-2.5">
               <Music2 className="w-8 h-8 text-[#F59E0B]/80 mx-auto" />
               <p className="text-xs text-white/75">
                 {driveLoading ? 'Loading songs from Google Drive...' : 'No songs available yet.'}
               </p>
             </div>
           ) : filteredItems.length === 0 ? (
-            <div className="rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08] px-6 py-12 text-center space-y-1.5">
+            <div className="stage-panel rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08] px-6 py-12 text-center space-y-1.5">
               <p className="text-sm font-medium text-white/80">No songs match this filter</p>
               <p className="text-xs text-white/45">
                 Try clearing your search or switching tabs.
               </p>
             </div>
           ) : (
-            <section className="rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08] overflow-hidden">
+            <section className="stage-panel rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08]">
               <div className="divide-y divide-white/[0.06]">
-                {filteredItems.map((item) => {
+                {filteredItems.map((item, idx) => {
                   const { album, entry, isPlayed, canLaunchChart } = item;
                   const isActive = activeKey === entry.key;
                   const isTrackPlaying = isActive && isPlaying;
@@ -571,10 +586,9 @@ export function MasterSongListView({
                   return (
                     <div
                       key={`${album.id}-${entry.key}`}
-                      className={`flex items-center px-2.5 sm:px-3.5 py-1.5 gap-2 transition-colors ${
-                        isActive
-                          ? 'bg-[#F59E0B]/[0.09]'
-                          : 'hover:bg-white/[0.05] active:bg-white/[0.08]'
+                      style={{ '--row-i': idx } as CSSProperties}
+                      className={`stage-row group flex items-center px-2.5 sm:px-3.5 py-1.5 gap-2 ${
+                        isActive ? 'stage-row-playing' : ''
                       }`}
                     >
                       {/* Listen / Preview button */}
@@ -586,9 +600,9 @@ export function MasterSongListView({
                             ? `Pause ${entry.title}`
                             : `Listen to ${entry.title}`
                         }
-                        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all active:scale-95 ${
+                        className={`stage-btn-icon relative z-10 w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
                           isActive
-                            ? 'bg-[#F59E0B] text-[#07080C] shadow-[0_0_16px_rgba(245,158,11,0.35)]'
+                            ? 'bg-[#F59E0B] text-[#07080C] shadow-[0_0_18px_rgba(245,158,11,0.45)]'
                             : 'bg-white/[0.08] text-white/85 hover:bg-white/[0.16]'
                         }`}
                       >
@@ -605,7 +619,7 @@ export function MasterSongListView({
                       <button
                         type="button"
                         onClick={() => playEntry(entry)}
-                        className="flex-1 min-w-0 py-1.5 flex items-center gap-3 text-left"
+                        className="relative z-10 flex-1 min-w-0 py-1.5 flex items-center gap-3 text-left"
                       >
                         <div className="hidden sm:flex w-9 h-9 rounded-lg overflow-hidden bg-[#1A1D26] shrink-0 items-center justify-center">
                           {entry.coverUrl ? (
@@ -613,7 +627,7 @@ export function MasterSongListView({
                               src={entry.coverUrl}
                               alt=""
                               referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
+                              className="stage-cover-zoom w-full h-full object-cover"
                             />
                           ) : (
                             <Disc3 className="w-4 h-4 text-white/40" />
@@ -623,12 +637,33 @@ export function MasterSongListView({
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="flex items-center gap-1.5 min-w-0">
                             <p
-                              className={`text-[13px] sm:text-sm font-semibold truncate ${
-                                isActive ? 'text-[#FBBF24]' : 'text-[#F4F5F7]'
+                              className={`text-[13px] sm:text-sm font-semibold truncate transition-colors ${
+                                isActive
+                                  ? 'text-[#FBBF24]'
+                                  : 'text-[#F4F5F7] group-hover:text-[#FDE68A]'
                               }`}
                             >
                               {entry.title}
                             </p>
+                            {isTrackPlaying ? (
+                              <span
+                                aria-hidden="true"
+                                className="inline-flex items-end gap-[2px] h-3 shrink-0"
+                              >
+                                <span
+                                  className="w-[2.5px] h-full rounded-full bg-[#FBBF24] animate-eq-bar"
+                                  style={{ '--eq-dur': '0.62s' } as CSSProperties}
+                                />
+                                <span
+                                  className="w-[2.5px] h-full rounded-full bg-[#F59E0B] animate-eq-bar"
+                                  style={{ '--eq-dur': '0.48s', animationDelay: '120ms' } as CSSProperties}
+                                />
+                                <span
+                                  className="w-[2.5px] h-full rounded-full bg-[#FBBF24] animate-eq-bar"
+                                  style={{ '--eq-dur': '0.72s', animationDelay: '240ms' } as CSSProperties}
+                                />
+                              </span>
+                            ) : null}
                             {entry.completed ? (
                               <CheckCircle2 className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
                             ) : null}
@@ -647,13 +682,13 @@ export function MasterSongListView({
                       </button>
 
                       {/* Status / quick play chart action */}
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="relative z-10 flex items-center gap-1 shrink-0">
                         {canLaunchChart ? (
                           <button
                             type="button"
                             disabled={Boolean(chartBusyKey)}
                             onClick={() => void handleLaunchChart(item)}
-                            className="h-8 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.16] text-[11px] font-medium text-[#F4F5F7] transition-colors whitespace-nowrap disabled:opacity-45"
+                            className="stage-btn-secondary h-8 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.1] text-[11px] font-medium text-[#F4F5F7] whitespace-nowrap disabled:opacity-45"
                           >
                             {isBusyChart
                               ? `${Math.round(chartBusyProgress * 100)}%`
@@ -680,13 +715,16 @@ export function MasterSongListView({
                               : `Add ${entry.title} to favorites`
                           }
                           aria-pressed={isFav}
-                          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors active:scale-90 ${
+                          className={`stage-btn-icon w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
                             isFav
                               ? 'text-[#F43F5E] hover:bg-[#F43F5E]/15'
                               : 'text-white/40 hover:text-white/85 hover:bg-white/[0.08]'
                           }`}
                         >
-                          <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                          <Heart
+                            key={isFav ? 'on' : 'off'}
+                            className={`w-4 h-4 ${isFav ? 'fill-current stage-heart-pop' : ''}`}
+                          />
                         </button>
                       </div>
                     </div>
@@ -704,7 +742,7 @@ export function MasterSongListView({
           aria-label="Song preview player"
           className="fixed bottom-2.5 left-2.5 right-2.5 sm:bottom-4 sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-2xl z-30 pb-safe px-safe"
         >
-          <div className="rounded-2xl bg-[#0B0C10]/92 backdrop-blur-xl border border-[#F59E0B]/25 px-3.5 py-2.5 shadow-[0_14px_40px_rgba(0,0,0,0.65)] space-y-2">
+          <div className="stage-panel rounded-2xl bg-[#0B0C10]/92 backdrop-blur-xl border border-[#F59E0B]/25 px-3.5 py-2.5 shadow-[0_14px_40px_rgba(0,0,0,0.65)] space-y-2">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-lg overflow-hidden bg-[#1A1D26] shrink-0 flex items-center justify-center">
                 {activeItem.entry.coverUrl ? (
@@ -741,7 +779,7 @@ export function MasterSongListView({
                   type="button"
                   onClick={() => handleStepTrack(-1)}
                   aria-label="Previous song"
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-white/75 hover:text-white hover:bg-white/[0.1]"
+                  className="stage-btn-icon w-8 h-8 rounded-full flex items-center justify-center text-white/75 hover:text-white hover:bg-white/[0.1]"
                 >
                   <SkipBack className="w-3.5 h-3.5" />
                 </button>
@@ -749,7 +787,7 @@ export function MasterSongListView({
                   type="button"
                   onClick={() => playEntry(activeItem.entry)}
                   aria-label={isPlaying ? 'Pause preview' : 'Play preview'}
-                  className="w-9 h-9 rounded-full flex items-center justify-center bg-[#F59E0B] hover:bg-[#FBBF24] text-[#07080C] active:scale-95 transition-transform"
+                  className="stage-btn-primary w-9 h-9 rounded-full flex items-center justify-center bg-[#F59E0B] hover:bg-[#FBBF24] text-[#07080C]"
                 >
                   {isBuffering ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -763,15 +801,28 @@ export function MasterSongListView({
                   type="button"
                   onClick={() => handleStepTrack(1)}
                   aria-label="Next song"
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-white/75 hover:text-white hover:bg-white/[0.1]"
+                  className="stage-btn-icon w-8 h-8 rounded-full flex items-center justify-center text-white/75 hover:text-white hover:bg-white/[0.1]"
                 >
                   <SkipForward className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
+                  onClick={onToggleCaptions}
+                  aria-label={captionsEnabled ? 'Hide lyrics captions' : 'Show lyrics captions'}
+                  aria-pressed={captionsEnabled}
+                  className={`stage-btn-icon w-8 h-8 rounded-full flex items-center justify-center ${
+                    captionsEnabled
+                      ? 'text-[#FBBF24] bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25'
+                      : 'text-white/55 hover:text-white hover:bg-white/[0.1]'
+                  }`}
+                >
+                  <Subtitles className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => setMuted((prev) => !prev)}
                   aria-label={muted ? 'Unmute preview' : 'Mute preview'}
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/[0.1]"
+                  className="stage-btn-icon w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/[0.1]"
                 >
                   {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
                 </button>
@@ -779,7 +830,7 @@ export function MasterSongListView({
                   type="button"
                   onClick={handleClosePlayer}
                   aria-label="Close preview player"
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.1]"
+                  className="stage-btn-icon w-7 h-7 rounded-full flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.1]"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -808,6 +859,20 @@ export function MasterSongListView({
               </div>
               <span className="w-9 shrink-0">{formatTime(durationSec)}</span>
             </div>
+
+            {captionsEnabled ? (
+              <LyricsCaptionBar
+                variant="player"
+                lyrics={lyricsState.lyrics}
+                currentTimeSec={currentTimeSec}
+                loading={lyricsState.loading}
+                autoCaptioning={lyricsState.autoCaptioning}
+                error={lyricsState.error}
+                isPlaying={isPlaying}
+                isStudioSynth={activeKind === 'synth' && !activeDriveId}
+                onRetry={lyricsState.retry}
+              />
+            ) : null}
           </div>
         </aside>
       ) : null}

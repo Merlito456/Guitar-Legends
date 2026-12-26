@@ -1,10 +1,31 @@
 import 'dotenv/config';
 import express from 'express';
 import type { Request, Response } from 'express';
+import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { attachAuthServer } from './server/auth.ts';
+import { attachMultiplayerServer, type MpSongRef } from './server/multiplayer.ts';
+import {
+  deleteLyricsFromSupabase,
+  fetchLyricsFromSupabase,
+  getQuotaCooldownMessage,
+  hasGeminiKey,
+  isAiQuotaAvailable,
+  isSupabaseConfigured,
+  normalizeLyricLookupKey,
+  parseAnyLyricsText,
+  sanitizeLyricLines,
+  tryFetchEmbeddedDriveLyrics,
+  tryFetchLrclibLyrics,
+  tryFetchSidecarDriveLyrics,
+  tryGenerateGeminiLyrics,
+  upsertLyricsToSupabase,
+  type DriveLyricSidecar,
+  type ServerLyricsPayload,
+} from './server/lyrics.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,14 +35,294 @@ const app = express();
 app.use(express.json({ limit: '1mb' }));
 
 const DEFAULT_DRIVE_FOLDERS = [
-  { id: '1WM9HaW76QXWiqk2hQCtlwD2qNECYr8P7', fallbackTitle: 'MUSIC' },
+  { id: '1WM9HaW76QXWiqk2hQCtlwD2qNECYr8P7', fallbackTitle: 'Guitar Legends' },
   { id: '1BjLl97hZkAC-0m2ZxHS0ZSkOWmmodb0i', fallbackTitle: 'Guitar Legends' },
   { id: '13GYXO0CZI78WXwBmcYOfUvkDuYCDq489', fallbackTitle: 'Album 6' },
 ];
 const DRIVE_ID_RE = /^[a-zA-Z0-9_-]{15,80}$/;
 const AUDIO_EXT_RE = /\.(mp3|wav|m4a|ogg|flac|aac)$/i;
+const LYRIC_EXT_RE = /\.(lrc|srt|vtt|txt)$/i;
 const VIDEO_EXT_RE = /\.(mp4|mov|webm|mkv|avi)$/i;
 const MAX_DRIVE_AUDIO_BYTES = 50 * 1024 * 1024;
+const LYRICS_CACHE_DIR = path.resolve(__dirname, '.cache', 'lyrics');
+
+const lyricsMemoryCache = new Map<string, ServerLyricsPayload>();
+const lyricsInFlight = new Map<string, Promise<ResolveResult>>();
+const autoCaptionJobs = new Map<string, Promise<void>>();
+const autoCaptionErrors = new Map<string, { message: string; at: number }>();
+const autoCaptionCooldown = new Map<string, number>();
+const AUTO_CAPTION_COOLDOWN_MS = 5 * 60 * 1000;
+let sidecarsLoadingPromise: Promise<void> | null = null;
+let cachedMatchmakingCatalog: MpSongRef[] = [];
+let cachedLyricSidecars: DriveLyricSidecar[] = [];
+let sidecarsLoadedOnce = false;
+
+interface ResolveResult {
+  payload: ServerLyricsPayload | null;
+  storage?: string;
+  autoCaptionStatus?: 'generating' | 'error' | 'unavailable';
+  autoCaptionError?: string;
+}
+
+function resolveLyricCachePath(trackId: string): string | null {
+  if (!DRIVE_ID_RE.test(trackId)) return null;
+  const resolved = path.resolve(LYRICS_CACHE_DIR, `${trackId}.json`);
+  if (!resolved.startsWith(LYRICS_CACHE_DIR + path.sep)) return null;
+  return resolved;
+}
+
+function ensureLyricsCacheDir() {
+  try {
+    if (!fs.existsSync(LYRICS_CACHE_DIR)) {
+      fs.mkdirSync(LYRICS_CACHE_DIR, { recursive: true });
+    }
+  } catch {
+    // ignore fs errors (read-only host)
+  }
+}
+
+function readLyricsDiskCache(trackId: string): ServerLyricsPayload | null {
+  const filePath = resolveLyricCachePath(trackId);
+  if (!filePath) return null;
+  const cachedMem = lyricsMemoryCache.get(trackId);
+  if (cachedMem) return cachedMem;
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw) as ServerLyricsPayload;
+    if (parsed && Array.isArray(parsed.lines) && (parsed.instrumental || parsed.lines.length > 0)) {
+      lyricsMemoryCache.set(trackId, parsed);
+      return parsed;
+    }
+  } catch {
+    // ignore corrupt cache
+  }
+  return null;
+}
+
+function writeLyricsDiskCache(payload: ServerLyricsPayload) {
+  lyricsMemoryCache.set(payload.trackId, payload);
+  const filePath = resolveLyricCachePath(payload.trackId);
+  if (!filePath) return;
+  try {
+    ensureLyricsCacheDir();
+    fs.writeFileSync(filePath, JSON.stringify(payload), 'utf8');
+  } catch {
+    // ignore write failures
+  }
+}
+
+const supabaseSyncedIds = new Set<string>();
+
+async function persistLyricsEverywhere(payload: ServerLyricsPayload): Promise<boolean> {
+  writeLyricsDiskCache(payload);
+  const ok = await upsertLyricsToSupabase(payload);
+  if (ok) {
+    supabaseSyncedIds.add(payload.trackId);
+  }
+  return ok;
+}
+
+function backfillDiskLyricsToSupabase() {
+  if (!isSupabaseConfigured()) return;
+  void (async () => {
+    try {
+      ensureLyricsCacheDir();
+      const files = fs
+        .readdirSync(LYRICS_CACHE_DIR)
+        .filter((f) => f.endsWith('.json') && !f.startsWith('_'));
+      for (const file of files) {
+        const trackId = file.slice(0, -5);
+        if (!DRIVE_ID_RE.test(trackId) || supabaseSyncedIds.has(trackId)) continue;
+        const cached = readLyricsDiskCache(trackId);
+        if (!cached) continue;
+        const ok = await upsertLyricsToSupabase(cached);
+        if (ok) supabaseSyncedIds.add(trackId);
+      }
+    } catch {
+      // ignore backfill errors
+    }
+  })();
+}
+backfillDiskLyricsToSupabase();
+
+function deleteLyricsDiskCache(trackId: string) {
+  lyricsMemoryCache.delete(trackId);
+  supabaseSyncedIds.delete(trackId);
+  const filePath = resolveLyricCachePath(trackId);
+  if (!filePath) return;
+  try {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch {
+    // ignore fs errors
+  }
+}
+
+function warmSidecarIndexInBackground() {
+  if (sidecarsLoadedOnce || sidecarsLoadingPromise) return;
+  sidecarsLoadingPromise = (async () => {
+    try {
+      const settled = await Promise.allSettled(
+        DEFAULT_DRIVE_FOLDERS.map((f) => fetchDriveFolder(f.id, f.fallbackTitle))
+      );
+      const found: DriveLyricSidecar[] = [];
+      for (const item of settled) {
+        if (item.status === 'fulfilled') found.push(...item.value.sidecars);
+      }
+      cachedLyricSidecars = found;
+      sidecarsLoadedOnce = true;
+    } catch {
+      // ignore warmup errors
+    } finally {
+      sidecarsLoadingPromise = null;
+    }
+  })();
+}
+
+function triggerBackgroundAutoCaption(
+  fileId: string,
+  ext: string,
+  title: string,
+  durationHintSec: number,
+  fallbackPlain?: ServerLyricsPayload | null
+) {
+  if (autoCaptionJobs.has(fileId)) return;
+  autoCaptionErrors.delete(fileId);
+
+  const referenceText =
+    fallbackPlain && fallbackPlain.lines.length > 0
+      ? fallbackPlain.lines.map((l) => l.text).join('\n')
+      : undefined;
+
+  const job = (async () => {
+    try {
+      const aiResult = await tryGenerateGeminiLyrics(
+        fileId,
+        ext,
+        title,
+        durationHintSec,
+        referenceText
+      );
+      if (aiResult.payload) {
+        autoCaptionCooldown.delete(fileId);
+        autoCaptionErrors.delete(fileId);
+        await persistLyricsEverywhere(aiResult.payload);
+        return;
+      }
+      // If AI failed and we had plain lyrics from a free source, save them as fallback
+      if (fallbackPlain && (fallbackPlain.instrumental || fallbackPlain.lines.length > 0)) {
+        await persistLyricsEverywhere(fallbackPlain);
+        return;
+      }
+      autoCaptionCooldown.set(fileId, Date.now());
+      autoCaptionErrors.set(fileId, {
+        message: aiResult.error || 'Auto-caption unavailable.',
+        at: Date.now(),
+      });
+    } catch (err) {
+      if (fallbackPlain && (fallbackPlain.instrumental || fallbackPlain.lines.length > 0)) {
+        await persistLyricsEverywhere(fallbackPlain);
+        return;
+      }
+      autoCaptionCooldown.set(fileId, Date.now());
+      autoCaptionErrors.set(fileId, {
+        message: err instanceof Error ? err.message : 'Auto-caption failed.',
+        at: Date.now(),
+      });
+    } finally {
+      autoCaptionJobs.delete(fileId);
+    }
+  })();
+
+  autoCaptionJobs.set(fileId, job);
+}
+
+async function resolveFreeLyricsForTrack(
+  fileId: string,
+  title: string,
+  durationHintSec: number
+): Promise<{ synced: ServerLyricsPayload | null; plain: ServerLyricsPayload | null }> {
+  // Never block lookup waiting for all 3 Drive folder scrapes — warm index in background
+  if (!sidecarsLoadedOnce) {
+    warmSidecarIndexInBackground();
+  }
+
+  // Run all free sources in PARALLEL for fast response (<= ~4s worst case)
+  const [sidecarRes, embeddedRes, lrclibRes] = await Promise.allSettled([
+    cachedLyricSidecars.length > 0
+      ? tryFetchSidecarDriveLyrics(fileId, title, cachedLyricSidecars, durationHintSec)
+      : Promise.resolve(null),
+    tryFetchEmbeddedDriveLyrics(fileId, durationHintSec),
+    tryFetchLrclibLyrics(fileId, title, durationHintSec),
+  ]);
+
+  const candidates: ServerLyricsPayload[] = [];
+  if (sidecarRes.status === 'fulfilled' && sidecarRes.value) candidates.push(sidecarRes.value);
+  if (embeddedRes.status === 'fulfilled' && embeddedRes.value) candidates.push(embeddedRes.value);
+  if (lrclibRes.status === 'fulfilled' && lrclibRes.value) candidates.push(lrclibRes.value);
+
+  // Priority: Drive synced LRC > embedded synced tags > LRCLIB synced > instrumental > plain text
+  const synced =
+    candidates.find((c) => !c.estimatedTiming && !c.instrumental && c.source === 'lrc') ||
+    candidates.find((c) => !c.estimatedTiming && !c.instrumental && c.source === 'embedded') ||
+    candidates.find((c) => !c.estimatedTiming && !c.instrumental && c.source === 'lrclib') ||
+    candidates.find((c) => c.instrumental) ||
+    null;
+
+  const plain = candidates.find((c) => c.estimatedTiming && c.lines.length > 0) || null;
+  return { synced, plain };
+}
+
+async function resolveLyricsWithFallback(
+  fileId: string,
+  ext: string,
+  title: string,
+  durationHintSec: number,
+  allowAutoCaption: boolean
+): Promise<ResolveResult> {
+  // If a background auto-caption job is already running, return immediately so UI can poll
+  if (autoCaptionJobs.has(fileId)) {
+    return { payload: null, autoCaptionStatus: 'generating' };
+  }
+
+  // 1. Local disk cache FIRST (instant, 0ms network overhead)
+  const fromDisk = readLyricsDiskCache(fileId);
+  if (fromDisk) {
+    if (isSupabaseConfigured() && !supabaseSyncedIds.has(fileId)) {
+      void upsertLyricsToSupabase(fromDisk).then((ok) => {
+        if (ok) supabaseSyncedIds.add(fileId);
+      });
+    }
+    return { payload: fromDisk, storage: 'cache' };
+  }
+
+  // 2. Shared Supabase database (fast 2.5s timeout, zero AI)
+  const fromDb = await fetchLyricsFromSupabase(fileId);
+  if (fromDb) {
+    supabaseSyncedIds.add(fileId);
+    writeLyricsDiskCache(fromDb);
+    return { payload: fromDb, storage: 'database' };
+  }
+
+  // 3. Parallel free lookup (Drive sidecar + embedded tags + strict LRCLIB)
+  const { synced, plain } = await resolveFreeLyricsForTrack(fileId, title, durationHintSec);
+  if (synced) {
+    autoCaptionCooldown.delete(fileId);
+    autoCaptionErrors.delete(fileId);
+    void persistLyricsEverywhere(synced);
+    return { payload: synced, storage: 'free-search' };
+  }
+
+  // AI lyric generation/regeneration is disabled — fall back to free plain lyrics if found.
+  if (plain) {
+    void persistLyricsEverywhere(plain);
+    return { payload: plain, storage: 'free-search' };
+  }
+
+  return {
+    payload: null,
+  };
+}
 
 interface DriveTrackEntry {
   id: string;
@@ -115,7 +416,13 @@ function inferAudioMime(ext: string, headerType: string | null): string {
 async function fetchDriveFolder(
   folderId: string,
   fallbackTitle = 'Google Drive'
-): Promise<{ folderId: string; folderTitle: string; files: DriveTrackEntry[]; skippedVideos: number }> {
+): Promise<{
+  folderId: string;
+  folderTitle: string;
+  files: DriveTrackEntry[];
+  sidecars: DriveLyricSidecar[];
+  skippedVideos: number;
+}> {
   const viewUrl = `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(folderId)}#list`;
   const upstream = await fetch(viewUrl, {
     headers: {
@@ -131,9 +438,11 @@ async function fetchDriveFolder(
 
   const html = await upstream.text();
   const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
-  const folderTitle = titleMatch ? decodeHtmlEntities(titleMatch[1]).trim() : fallbackTitle;
+  const rawTitle = titleMatch ? decodeHtmlEntities(titleMatch[1]).trim() : fallbackTitle;
+  const folderTitle = /^music$/i.test(rawTitle) ? 'Guitar Legends' : rawTitle;
 
   const files: DriveTrackEntry[] = [];
+  const sidecars: DriveLyricSidecar[] = [];
   const seen = new Set<string>();
   let skippedVideos = 0;
 
@@ -145,6 +454,19 @@ async function fetchDriveFolder(
     if (!DRIVE_ID_RE.test(id) || seen.has(id)) continue;
     const rawName = decodeHtmlEntities(match[2]).trim();
     const modified = match[3] ? decodeHtmlEntities(match[3]).trim() : '';
+
+    if (LYRIC_EXT_RE.test(rawName)) {
+      seen.add(id);
+      const extMatch = rawName.match(LYRIC_EXT_RE);
+      sidecars.push({
+        id,
+        name: rawName,
+        baseKey: normalizeLyricLookupKey(rawName),
+        ext: extMatch ? extMatch[1].toLowerCase() : 'lrc',
+        folderId,
+      });
+      continue;
+    }
 
     if (!AUDIO_EXT_RE.test(rawName)) {
       if (VIDEO_EXT_RE.test(rawName)) skippedVideos += 1;
@@ -167,7 +489,7 @@ async function fetchDriveFolder(
 
   files.sort((a, b) => a.title.localeCompare(b.title));
 
-  return { folderId, folderTitle, files, skippedVideos };
+  return { folderId, folderTitle, files, sidecars, skippedVideos };
 }
 
 app.get('/api/drive/folder', async (req: Request, res: Response) => {
@@ -198,6 +520,7 @@ app.get('/api/drive/folder', async (req: Request, res: Response) => {
     );
 
     const files: DriveTrackEntry[] = [];
+    const sidecars: DriveLyricSidecar[] = [];
     const seen = new Set<string>();
     const folders: DriveFolderSummary[] = [];
     let skippedVideos = 0;
@@ -206,6 +529,7 @@ app.get('/api/drive/folder', async (req: Request, res: Response) => {
       if (item.status !== 'fulfilled') continue;
       const val = item.value;
       skippedVideos += val.skippedVideos;
+      sidecars.push(...val.sidecars);
       let folderCount = 0;
       for (const file of val.files) {
         if (seen.has(file.id)) continue;
@@ -222,6 +546,17 @@ app.get('/api/drive/folder', async (req: Request, res: Response) => {
     }
 
     files.sort((a, b) => a.title.localeCompare(b.title));
+    cachedLyricSidecars = sidecars;
+    sidecarsLoadedOnce = true;
+
+    cachedMatchmakingCatalog = files.map((f) => ({
+      key: `drive-${f.id}-electric`,
+      title: f.title,
+      artist: 'Guitar Legends',
+      source: 'drive',
+      driveId: f.id,
+      ext: f.ext,
+    }));
 
     res.json({
       folderId: 'all',
@@ -323,12 +658,183 @@ app.get('/api/drive/audio', async (req: Request, res: Response) => {
   }
 });
 
+// Fast DB-first lyrics endpoint:
+// memory -> disk cache -> Supabase public.song_lyrics -> parallel free sources
+// -> non-blocking background Gemini auto-caption (returns autoCaptionStatus='generating' for polling).
+app.get('/api/lyrics', async (req: Request, res: Response) => {
+  const fileId = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+  const ext = typeof req.query.ext === 'string' ? req.query.ext.trim().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) : 'mp3';
+  const title = typeof req.query.title === 'string' ? req.query.title.trim().slice(0, 200) : '';
+  const durationHint = Number(req.query.duration || '0');
+  const durationHintSec = Number.isFinite(durationHint) && durationHint > 0 ? durationHint : 0;
+  const allowAutoCaption = req.query.autoCaption === '1' || req.query.autoCaption === 'true';
+  const forceAutoCaption = req.query.forceAutoCaption === '1' || req.query.forceAutoCaption === 'true';
+  const forceRefresh = req.query.refresh === '1';
+
+  if (!DRIVE_ID_RE.test(fileId)) {
+    res.status(400).json({ error: 'Invalid Google Drive file ID.' });
+    return;
+  }
+
+  // AI lyric generation & regeneration are disabled; lyrics are posted manually.
+  if (forceAutoCaption) {
+    res.json({
+      trackId: fileId,
+      lines: [],
+      instrumental: false,
+      missing: true,
+      autoCaptionStatus: 'unavailable',
+      autoCaptionError: 'Automatic lyric generation is disabled. Add or paste lyrics manually.',
+      generatedAt: Date.now(),
+      source: 'none',
+      cached: false,
+    });
+    return;
+  }
+
+  if (!forceRefresh) {
+    if (autoCaptionJobs.has(fileId)) {
+      res.json({
+        trackId: fileId,
+        lines: [],
+        instrumental: false,
+        missing: true,
+        autoCaptionStatus: 'generating',
+        generatedAt: Date.now(),
+        source: 'none',
+        cached: false,
+      });
+      return;
+    }
+    const cachedMem = lyricsMemoryCache.get(fileId);
+    if (cachedMem) {
+      res.json({ ...cachedMem, cached: true, storage: 'memory', missing: false });
+      return;
+    }
+  } else {
+    autoCaptionCooldown.delete(fileId);
+    autoCaptionErrors.delete(fileId);
+  }
+
+  try {
+    const flightKey = `${fileId}:${allowAutoCaption ? 'ai' : 'free'}`;
+    let pending = !forceRefresh ? lyricsInFlight.get(flightKey) : undefined;
+    if (!pending) {
+      pending = resolveLyricsWithFallback(fileId, ext, title, durationHintSec, allowAutoCaption);
+      lyricsInFlight.set(flightKey, pending);
+      pending.finally(() => {
+        if (lyricsInFlight.get(flightKey) === pending) {
+          lyricsInFlight.delete(flightKey);
+        }
+      });
+    }
+    const result = await pending;
+    if (!result.payload) {
+      res.json({
+        trackId: fileId,
+        lines: [],
+        instrumental: false,
+        missing: true,
+        generatedAt: Date.now(),
+        source: 'none',
+        cached: false,
+        ...(result.autoCaptionStatus ? { autoCaptionStatus: result.autoCaptionStatus } : {}),
+        ...(result.autoCaptionError ? { autoCaptionError: result.autoCaptionError } : {}),
+      });
+      return;
+    }
+    res.json({
+      ...result.payload,
+      cached: result.storage === 'database' || result.storage === 'cache',
+      storage: result.storage,
+      missing: false,
+    });
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : 'Could not load lyrics right now.';
+    res.status(502).json({ error: rawMsg });
+  }
+});
+
+// Save user-imported or tap-synced lyrics permanently on the server AND Supabase public.song_lyrics
+app.post('/api/lyrics', async (req: Request, res: Response) => {
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const fileId = typeof body.trackId === 'string' ? body.trackId.trim() : '';
+  if (!DRIVE_ID_RE.test(fileId)) {
+    res.status(400).json({ error: 'Invalid track ID.' });
+    return;
+  }
+
+  const durationHint = Number(body.durationSec || 0);
+  const durationSec = Number.isFinite(durationHint) && durationHint > 0 ? durationHint : 180;
+  const instrumental = Boolean(body.instrumental);
+
+  if (instrumental) {
+    const payload: ServerLyricsPayload = {
+      trackId: fileId,
+      lines: [],
+      instrumental: true,
+      generatedAt: Date.now(),
+      source: 'manual',
+    };
+    const persistedToDb = await persistLyricsEverywhere(payload);
+    autoCaptionCooldown.delete(fileId);
+    res.json({ ...payload, missing: false, persistedToDb });
+    return;
+  }
+
+  let lines = sanitizeLyricLines(body.lines, durationSec);
+  let estimatedTiming = Boolean(body.estimatedTiming);
+
+  if (lines.length === 0 && typeof body.text === 'string' && body.text.trim()) {
+    if (body.text.length > 200_000) {
+      res.status(413).json({ error: 'Lyrics text is too large.' });
+      return;
+    }
+    const parsed = parseAnyLyricsText(body.text, durationSec);
+    lines = parsed.lines;
+    estimatedTiming = parsed.estimatedTiming;
+  }
+
+  if (lines.length === 0) {
+    res.status(400).json({ error: 'Paste lyrics or upload a .lrc, .srt, .vtt, or .txt file first.' });
+    return;
+  }
+
+  const payload: ServerLyricsPayload = {
+    trackId: fileId,
+    lines,
+    instrumental: false,
+    generatedAt: Date.now(),
+    source: 'manual',
+    estimatedTiming,
+  };
+  const persistedToDb = await persistLyricsEverywhere(payload);
+  autoCaptionCooldown.delete(fileId);
+  res.json({ ...payload, missing: false, persistedToDb });
+});
+
+app.delete('/api/lyrics', async (req: Request, res: Response) => {
+  const fileId = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+  if (!DRIVE_ID_RE.test(fileId)) {
+    res.status(400).json({ error: 'Invalid track ID.' });
+    return;
+  }
+  autoCaptionCooldown.delete(fileId);
+  deleteLyricsDiskCache(fileId);
+  const deletedFromDb = await deleteLyricsFromSupabase(fileId);
+  res.json({ ok: true, deletedFromDb });
+});
+
 // Explicitly block removed YouTube & preview endpoints
 app.all(['/api/youtube/*', '/api/analyze-guitar', '/api/audio-preview'], (_req: Request, res: Response) => {
   res.status(410).json({ error: 'YouTube search and analysis have been permanently disabled. Use the Google Drive library.' });
 });
 
 async function startServer() {
+  const authService = attachAuthServer(app);
+  const httpServer = http.createServer(app);
+  attachMultiplayerServer(httpServer, app, () => cachedMatchmakingCatalog, authService);
+
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(__dirname, 'dist'));
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -345,8 +851,8 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`FretLine server ready on http://localhost:${PORT} (Google Drive-only mode)`);
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`FretLine server ready on http://localhost:${PORT} (HTTP + WebSocket multiplayer)`);
   });
 }
 

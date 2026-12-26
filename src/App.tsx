@@ -9,7 +9,7 @@ import type {
   PlayRecord,
   SongBlueprint,
 } from './types/game';
-import { CURATED_LIBRARY, HERO_BG_ACOUSTIC } from './data/library';
+import { CURATED_LIBRARY, CHAR_BG_ENCORE } from './data/library';
 import { DEFAULT_CONTROLLER_CONFIG } from './engine/GamepadManager';
 import { ConsoleTopBar } from './components/ConsoleTopBar';
 import { ConsoleRadio, type ConsoleRadioHandle } from './components/ConsoleRadio';
@@ -17,14 +17,22 @@ import { PlayView } from './components/PlayView';
 import { UnlockedSongsView } from './components/UnlockedSongsView';
 import { MasterSongListView } from './components/MasterSongListView';
 import { BandView } from './components/BandView';
+import { MultiplayerView } from './components/MultiplayerView';
 import { HistoryView } from './components/HistoryView';
 import { SongLaunchSheet } from './components/SongLaunchSheet';
 import { CalibrationSheet } from './components/CalibrationSheet';
 import { GameplayView } from './components/GameplayView';
-import { buildAlbums, driveSongKey, findSongAlbumContext } from './utils/albums';
+import { AnimatedCharacterBackdrop } from './components/AnimatedCharacterBackdrop';
+import { buildAlbums, DEFAULT_ARTIST, driveSongKey, findSongAlbumContext } from './utils/albums';
+import { prepareEntryBlueprint } from './utils/prepareEntry';
 import { installNativeAppLock } from './utils/nativeAppLock';
 import { installAutoFullscreen, isFullscreenActive, toggleFullscreen } from './utils/fullscreen';
 import { useGamepadUI } from './hooks/useGamepadUI';
+import { useMultiplayer } from './hooks/useMultiplayer';
+import { useAuth } from './hooks/useAuth';
+import { AuthModal } from './components/AuthModal';
+import type { MultiplayerSongRef } from './types/multiplayer';
+import type { SyncedProgressPayload } from './types/auth';
 
 const STORAGE_KEYS = {
   settings: 'fretline_settings_v1',
@@ -33,6 +41,8 @@ const STORAGE_KEYS = {
   completedSongs: 'fretline_completed_songs_v1',
   favoriteSongs: 'fretline_favorite_songs_v1',
   band: 'fretline_band_v1',
+  mpName: 'fretline_mp_name_v1',
+  mpAccent: 'fretline_mp_accent_v1',
 };
 
 function songFavoriteKey(song: SongBlueprint): string {
@@ -47,6 +57,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   highwaySpeed: 1.1,
   hapticsEnabled: true,
   hitSoundEnabled: false,
+  captionsEnabled: true,
   fpsMode: 'auto',
   controller: DEFAULT_CONTROLLER_CONFIG,
 };
@@ -61,6 +72,42 @@ function readStorage<T>(key: string, fallback: T): T {
   }
 }
 
+function mergeProgressData(
+  local: SyncedProgressPayload,
+  cloud: SyncedProgressPayload
+): SyncedProgressPayload {
+  const completedSet = new Set<string>([
+    ...(local.completedSongIds ?? []),
+    ...(cloud.completedSongIds ?? []),
+  ]);
+  const favoriteSet = new Set<string>([
+    ...(cloud.favoriteSongIds ?? []),
+    ...(local.favoriteSongIds ?? []),
+  ]);
+  const historyMap = new Map<string, PlayRecord>();
+  for (const r of [...(cloud.history ?? []), ...(local.history ?? [])]) {
+    if (r && typeof r.id === 'string' && !historyMap.has(r.id)) {
+      historyMap.set(r.id, { ...r, artist: DEFAULT_ARTIST });
+    }
+  }
+  const mergedHistory = Array.from(historyMap.values())
+    .sort((a, b) => (b.playedAt ?? 0) - (a.playedAt ?? 0))
+    .slice(0, 50);
+
+  return {
+    completedSongIds: Array.from(completedSet),
+    favoriteSongIds: Array.from(favoriteSet),
+    history: mergedHistory,
+    band: cloud.band ?? local.band ?? null,
+    settings: cloud.settings
+      ? local.settings
+        ? { ...local.settings, ...cloud.settings }
+        : cloud.settings
+      : local.settings,
+    updatedAt: Math.max(cloud.updatedAt ?? 0, Date.now()),
+  };
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('play');
   const [settings, setSettings] = useState<AppSettings>(() => {
@@ -69,6 +116,7 @@ export default function App() {
       ...DEFAULT_SETTINGS,
       ...saved,
       hitSoundEnabled: false,
+      captionsEnabled: saved.captionsEnabled !== false,
       controller: {
         ...DEFAULT_CONTROLLER_CONFIG,
         ...(saved.controller ?? {}),
@@ -76,12 +124,15 @@ export default function App() {
     };
   });
   const [customSongs, setCustomSongs] = useState<SongBlueprint[]>(() =>
-    readStorage<SongBlueprint[]>(STORAGE_KEYS.customSongs, []).filter(
-      (s) => s.source !== 'local' && s.source !== 'youtube'
-    )
+    readStorage<SongBlueprint[]>(STORAGE_KEYS.customSongs, [])
+      .filter((s) => s.source !== 'local' && s.source !== 'youtube')
+      .map((s) => ({ ...s, artist: DEFAULT_ARTIST }))
   );
   const [history, setHistory] = useState<PlayRecord[]>(() =>
-    readStorage<PlayRecord[]>(STORAGE_KEYS.history, [])
+    readStorage<PlayRecord[]>(STORAGE_KEYS.history, []).map((r) => ({
+      ...r,
+      artist: DEFAULT_ARTIST,
+    }))
   );
   const [completedSongIds, setCompletedSongIds] = useState<string[]>(() => {
     const stored = readStorage<string[]>(STORAGE_KEYS.completedSongs, []);
@@ -133,20 +184,198 @@ export default function App() {
     song: SongBlueprint;
     difficulty: Difficulty;
     lanes: LaneCount;
+    isMultiplayer?: boolean;
   } | null>(null);
   const [sessionUnlockBanner, setSessionUnlockBanner] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isFullscreenActive());
+
+  const [mpPlayerName, setMpPlayerName] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.mpName);
+      if (saved && saved.trim()) return saved.trim().slice(0, 24);
+    } catch {
+      // ignore
+    }
+    return '';
+  });
+  const [mpAccentColor, setMpAccentColor] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.mpAccent);
+      if (saved && /^#[0-9A-F]{6}$/i.test(saved)) return saved.toUpperCase();
+    } catch {
+      // ignore
+    }
+    return '#F59E0B';
+  });
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+
+  const hydratedRef = useRef(false);
+  const skipNextSyncRef = useRef(false);
+  const localProgressRef = useRef<SyncedProgressPayload>({
+    completedSongIds: [],
+    favoriteSongIds: [],
+    history: [],
+    band: null,
+    settings: null,
+  });
+  localProgressRef.current = {
+    completedSongIds,
+    favoriteSongIds,
+    history,
+    band,
+    settings: {
+      audioOffsetMs: settings.audioOffsetMs,
+      defaultDifficulty: settings.defaultDifficulty,
+      defaultLanes: settings.defaultLanes,
+      highwaySpeed: settings.highwaySpeed,
+      hapticsEnabled: settings.hapticsEnabled,
+      captionsEnabled: settings.captionsEnabled,
+      fpsMode: settings.fpsMode,
+    },
+  };
+
+  const applyMergedProgress = useCallback((merged: SyncedProgressPayload) => {
+    skipNextSyncRef.current = true;
+    setCompletedSongIds(merged.completedSongIds);
+    setFavoriteSongIds(merged.favoriteSongIds);
+    setHistory(merged.history);
+    setBand(merged.band);
+    if (merged.settings) {
+      setSettings((prev) => ({
+        ...prev,
+        ...merged.settings,
+      }));
+    }
+    hydratedRef.current = true;
+  }, []);
+
+  const auth = useAuth((cloudProgress) => {
+    const merged = mergeProgressData(localProgressRef.current, cloudProgress);
+    applyMergedProgress(merged);
+  });
+
+  const handleAuthLogin = useCallback(
+    async (username: string, password: string): Promise<boolean> => {
+      const cloudProgress = await auth.login({ username, password });
+      if (cloudProgress) {
+        const localSnap = localProgressRef.current;
+        const merged = mergeProgressData(localSnap, cloudProgress);
+        applyMergedProgress(merged);
+        const cloudHadAllCompleted = localSnap.completedSongIds.every((id) =>
+          cloudProgress.completedSongIds.includes(id)
+        );
+        const cloudHadAllFavs = localSnap.favoriteSongIds.every((id) =>
+          cloudProgress.favoriteSongIds.includes(id)
+        );
+        const cloudHistIds = new Set(cloudProgress.history.map((r) => r.id));
+        const cloudHadAllHist = localSnap.history.every((r) => cloudHistIds.has(r.id));
+        if (
+          !cloudHadAllCompleted ||
+          !cloudHadAllFavs ||
+          !cloudHadAllHist ||
+          (!cloudProgress.band && Boolean(localSnap.band))
+        ) {
+          void auth.saveProgress(merged);
+        }
+        return true;
+      }
+      return false;
+    },
+    [auth, applyMergedProgress]
+  );
+
+  const handleAuthRegister = useCallback(
+    async (params: {
+      username: string;
+      password: string;
+      displayName: string;
+      accentColor: string;
+    }): Promise<boolean> => {
+      const saved = await auth.register({
+        ...params,
+        progress: localProgressRef.current,
+      });
+      if (!saved) return false;
+      const merged = mergeProgressData(localProgressRef.current, saved);
+      applyMergedProgress(merged);
+      setMpPlayerName(params.displayName);
+      setMpAccentColor(params.accentColor);
+      return true;
+    },
+    [auth, applyMergedProgress]
+  );
+
+  const handleSyncNow = useCallback(async () => {
+    if (!auth.user) return;
+    await auth.saveProgress(localProgressRef.current);
+  }, [auth]);
+
+  // Reset hydration marker on logout & leave multiplayer session if active
+  useEffect(() => {
+    if (!auth.user) {
+      hydratedRef.current = false;
+      setActiveSession((prev) => (prev?.isMultiplayer ? null : prev));
+    }
+  }, [auth.user]);
+
+  // Debounced cloud progress sync whenever local progress changes while logged in
+  useEffect(() => {
+    if (!auth.user || !hydratedRef.current) return;
+    if (skipNextSyncRef.current) {
+      skipNextSyncRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void auth.saveProgress(localProgressRef.current);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    auth.user?.id,
+    completedSongIds,
+    favoriteSongIds,
+    history,
+    band,
+    settings.audioOffsetMs,
+    settings.defaultDifficulty,
+    settings.defaultLanes,
+    settings.highwaySpeed,
+    settings.hapticsEnabled,
+    settings.captionsEnabled,
+    settings.fpsMode,
+  ]);
+
+  const effectiveMpName = (
+    auth.user?.displayName ||
+    mpPlayerName.trim() ||
+    band?.name ||
+    'Guitarist'
+  ).slice(0, 24);
+  const effectiveMpAccent = auth.user?.accentColor || mpAccentColor || band?.accentColor || '#F59E0B';
+  const mp = useMultiplayer({
+    name: effectiveMpName,
+    accentColor: effectiveMpAccent,
+    authToken: auth.authToken,
+  });
+
+  const [mpPrepareStatus, setMpPrepareStatus] = useState<string | null>(null);
+  const [mpPrepareProgress, setMpPrepareProgress] = useState(0);
+  const [mpPrepareError, setMpPrepareError] = useState<string | null>(null);
+  const mpPreparedKeyRef = useRef<string | null>(null);
+  const mpPreparedBlueprintRef = useRef<SongBlueprint | null>(null);
 
   const lockStateRef = useRef({
     hasActiveSession: false,
     hasSelectedSong: false,
     hasCalibration: false,
+    hasAuthModal: false,
     activeTab: 'play' as AppTab,
   });
   lockStateRef.current = {
     hasActiveSession: Boolean(activeSession),
     hasSelectedSong: Boolean(selectedSong),
     hasCalibration: calibrationOpen,
+    hasAuthModal: authModalOpen,
     activeTab,
   };
 
@@ -155,7 +384,9 @@ export default function App() {
       isGameplayActive: () => lockStateRef.current.hasActiveSession,
       onBackAction: () => {
         const cur = lockStateRef.current;
-        if (cur.hasCalibration) {
+        if (cur.hasAuthModal) {
+          setAuthModalOpen(false);
+        } else if (cur.hasCalibration) {
           setCalibrationOpen(false);
         } else if (cur.hasSelectedSong) {
           setSelectedSong(null);
@@ -176,7 +407,9 @@ export default function App() {
   useGamepadUI({
     enabled: !activeSession,
     onBack: () => {
-      if (calibrationOpen) {
+      if (authModalOpen) {
+        setAuthModalOpen(false);
+      } else if (calibrationOpen) {
         setCalibrationOpen(false);
       } else if (selectedSong) {
         setSelectedSong(null);
@@ -188,7 +421,7 @@ export default function App() {
       if (calibrationOpen) {
         setCalibrationTab((prev) => (prev === 'sync' ? 'controller' : 'sync'));
       } else if (!selectedSong) {
-        const order: AppTab[] = ['play', 'songs', 'master', 'band', 'history'];
+        const order: AppTab[] = ['play', 'songs', 'master', 'band', 'multi', 'history'];
         setActiveTab((prev) => {
           const idx = order.indexOf(prev);
           const next = (idx + dir + order.length) % order.length;
@@ -341,9 +574,213 @@ export default function App() {
     setSettings((prev) => ({ ...prev, ...patch }));
   };
 
-  const handleSongAnalyzed = (song: SongBlueprint) => {
+  const handleSongAnalyzed = useCallback((song: SongBlueprint) => {
     setCustomSongs((prev) => [song, ...prev.filter((item) => item.id !== song.id)]);
-  };
+  }, []);
+
+  const mpSongPool = useMemo<MultiplayerSongRef[]>(() => {
+    const out: MultiplayerSongRef[] = [];
+    const seen = new Set<string>();
+    for (const album of albums) {
+      for (const entry of album.songs) {
+        if (seen.has(entry.key)) continue;
+        seen.add(entry.key);
+        out.push({
+          key: entry.key,
+          title: entry.title,
+          artist: entry.artist,
+          source: entry.driveTrack ? 'drive' : 'studio',
+          driveId: entry.driveTrack?.id,
+          ext: entry.ext ?? entry.driveTrack?.ext,
+        });
+      }
+    }
+    return out;
+  }, [albums]);
+
+  useEffect(() => {
+    try {
+      if (mpPlayerName.trim()) localStorage.setItem(STORAGE_KEYS.mpName, mpPlayerName.trim());
+    } catch {
+      // ignore
+    }
+  }, [mpPlayerName]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.mpAccent, mpAccentColor);
+    } catch {
+      // ignore
+    }
+  }, [mpAccentColor]);
+
+  const albumsRef = useRef(albums);
+  albumsRef.current = albums;
+  const mpReportPreparedRef = useRef(mp.reportPrepared);
+  mpReportPreparedRef.current = mp.reportPrepared;
+  const mpInFlightTokenRef = useRef<string | null>(null);
+  const mpRoomCode = mp.room?.code ?? null;
+  const mpRoomStatus = mp.room?.status ?? null;
+  const mpRoomSong = mp.room?.song ?? null;
+  const mpRoomSongKey = mpRoomSong?.key ?? null;
+  const mpRoomCreatedAt = mp.room?.createdAt ?? 0;
+  const mpRoomSelfDiff = mp.room?.players.find((p) => p.id === mp.clientId)?.difficulty ?? settings.defaultDifficulty;
+  const mpRoomSelfLanes = mp.room?.players.find((p) => p.id === mp.clientId)?.lanes ?? settings.defaultLanes;
+
+  // Automatically download & analyze the selected song during multiplayer preparing phase
+  useEffect(() => {
+    if (!mpRoomCode || !mpRoomSong || !mpRoomSongKey) {
+      mpPreparedKeyRef.current = null;
+      mpInFlightTokenRef.current = null;
+      mpPreparedBlueprintRef.current = null;
+      setMpPrepareStatus(null);
+      setMpPrepareProgress(0);
+      return;
+    }
+
+    if (mpRoomStatus === 'lobby') {
+      mpPreparedKeyRef.current = null;
+      mpInFlightTokenRef.current = null;
+      setMpPrepareStatus(null);
+      setMpPrepareProgress(0);
+      if (activeSession?.isMultiplayer) {
+        setActiveSession(null);
+        setActiveTab('multi');
+      }
+      return;
+    }
+
+    const prepToken = `${mpRoomCode}:${mpRoomSongKey}:${mpRoomCreatedAt}`;
+
+    if (mpRoomStatus === 'preparing') {
+      if (mpPreparedKeyRef.current === prepToken || mpInFlightTokenRef.current === prepToken) {
+        return;
+      }
+      mpInFlightTokenRef.current = prepToken;
+      setMpPrepareError(null);
+      setMpPrepareProgress(0.05);
+      setMpPrepareStatus(`Preparing "${mpRoomSong.title}"...`);
+
+      const findEntry = () => {
+        for (const album of albumsRef.current) {
+          const found = album.songs.find(
+            (s) =>
+              s.key === mpRoomSongKey ||
+              (mpRoomSong.driveId && s.driveTrack?.id === mpRoomSong.driveId)
+          );
+          if (found) return found;
+        }
+        return null;
+      };
+
+      const isStillCurrent = () => mpInFlightTokenRef.current === prepToken;
+
+      (async () => {
+        try {
+          const entry = findEntry();
+          if (entry) {
+            const bp = await prepareEntryBlueprint(entry, (p) => {
+              if (!isStillCurrent()) return;
+              setMpPrepareStatus(p.stage);
+              setMpPrepareProgress(p.progress);
+            });
+            if (!isStillCurrent()) return;
+            if (bp) {
+              handleSongAnalyzed(bp);
+              mpPreparedBlueprintRef.current = bp;
+              mpPreparedKeyRef.current = prepToken;
+              mpInFlightTokenRef.current = null;
+              setMpPrepareProgress(1);
+              setMpPrepareStatus('Ready!');
+              mpReportPreparedRef.current({
+                durationSec: bp.durationSec,
+                bpm: bp.bpm,
+                totalNotes: bp.rawOnsets?.length || undefined,
+              });
+              return;
+            }
+          }
+          // Fallback: if driveId is provided but Drive catalog hasn't finished loading yet
+          if (mpRoomSong.source === 'drive' && mpRoomSong.driveId) {
+            const bp = await prepareEntryBlueprint(
+              {
+                key: mpRoomSong.key,
+                title: mpRoomSong.title,
+                artist: DEFAULT_ARTIST,
+                source: 'drive',
+                coverUrl: '',
+                trackNumber: 1,
+                completed: false,
+                ext: mpRoomSong.ext || 'mp3',
+                driveTrack: {
+                  id: mpRoomSong.driveId,
+                  name: `${mpRoomSong.title}.${mpRoomSong.ext || 'mp3'}`,
+                  title: mpRoomSong.title,
+                  folderTitle: DEFAULT_ARTIST,
+                  ext: mpRoomSong.ext || 'mp3',
+                  modified: '',
+                },
+              },
+              (p) => {
+                if (!isStillCurrent()) return;
+                setMpPrepareStatus(p.stage);
+                setMpPrepareProgress(p.progress);
+              }
+            );
+            if (!isStillCurrent()) return;
+            if (bp) {
+              handleSongAnalyzed(bp);
+              mpPreparedBlueprintRef.current = bp;
+              mpPreparedKeyRef.current = prepToken;
+              mpInFlightTokenRef.current = null;
+              setMpPrepareProgress(1);
+              setMpPrepareStatus('Ready!');
+              mpReportPreparedRef.current({
+                durationSec: bp.durationSec,
+                bpm: bp.bpm,
+                totalNotes: bp.rawOnsets?.length || undefined,
+              });
+              return;
+            }
+          }
+          throw new Error(`Could not load "${mpRoomSong.title}" for multiplayer.`);
+        } catch (err) {
+          if (!isStillCurrent()) return;
+          mpInFlightTokenRef.current = null;
+          mpPreparedKeyRef.current = null;
+          setMpPrepareError(err instanceof Error ? err.message : 'Failed to prepare track.');
+          setMpPrepareStatus(null);
+          setMpPrepareProgress(0);
+        }
+      })();
+      return;
+    }
+
+    if (mpRoomStatus === 'countdown' || mpRoomStatus === 'playing') {
+      const bp = mpPreparedBlueprintRef.current;
+      if (bp && !activeSession) {
+        setSelectedSong(null);
+        setMasterPreviewActive(false);
+        setSessionUnlockBanner(null);
+        setActiveSession({
+          song: bp,
+          difficulty: mpRoomSelfDiff,
+          lanes: mpRoomSelfLanes,
+          isMultiplayer: true,
+        });
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    mpRoomCode,
+    mpRoomStatus,
+    mpRoomSongKey,
+    mpRoomCreatedAt,
+    mpRoomSelfDiff,
+    mpRoomSelfLanes,
+    activeSession,
+    handleSongAnalyzed,
+  ]);
 
   const handleLaunchGame = (song: SongBlueprint, difficulty: Difficulty, lanes: LaneCount) => {
     const ctx = findSongAlbumContext(albums, song);
@@ -424,8 +861,44 @@ export default function App() {
             activeCtx ? `${activeCtx.album.title} · Track ${activeCtx.entry.trackNumber}` : undefined
           }
           unlockBanner={sessionUnlockBanner}
+          multiplayer={
+            activeSession.isMultiplayer && mp.room
+              ? {
+                  room: mp.room,
+                  selfId: mp.clientId,
+                  serverOffsetMs: mp.serverOffsetMs,
+                  onProgress: mp.sendProgress,
+                  onFinish: mp.sendFinish,
+                  onRematch: mp.requestRematch,
+                  onFindNewMatch: () => {
+                    const lastMode = mp.room?.mode ?? 'versus';
+                    mp.leaveRoom();
+                    setActiveSession(null);
+                    setActiveTab('multi');
+                    mp.searchMatch({
+                      mode: lastMode,
+                      difficulty: activeSession.difficulty,
+                      lanes: activeSession.lanes,
+                      songPool: mpSongPool,
+                    });
+                  },
+                  onLeaveRoom: () => {
+                    mp.leaveRoom();
+                    setActiveSession(null);
+                    setActiveTab('multi');
+                  },
+                }
+              : undefined
+          }
           onUpdateOffset={(audioOffsetMs) => handleUpdateSettings({ audioOffsetMs })}
+          onToggleCaptions={() =>
+            handleUpdateSettings({ captionsEnabled: !settings.captionsEnabled })
+          }
           onExit={() => {
+            if (activeSession.isMultiplayer) {
+              mp.leaveRoom();
+              setActiveTab('multi');
+            }
             setSessionUnlockBanner(null);
             setActiveSession(null);
           }}
@@ -434,16 +907,12 @@ export default function App() {
       ) : (
         <div className="relative h-[100dvh] w-full bg-[#07080C] text-[#F4F5F7] overflow-hidden">
           {activeTab === 'history' ? (
-            <div className="fixed inset-0 z-0 pointer-events-none" aria-hidden="true">
-              <img
-                src={HERO_BG_ACOUSTIC}
-                alt=""
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover object-center scale-105 opacity-75 animate-hero-reveal"
-              />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#07080C]/92 via-[#07080C]/75 to-[#07080C]/60" />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#07080C] via-[#07080C]/65 to-[#07080C]/45" />
-            </div>
+            <AnimatedCharacterBackdrop
+              imageSrc={CHAR_BG_ENCORE}
+              scrim="list"
+              showConfetti
+              intensity="calm"
+            />
           ) : null}
 
           <ConsoleTopBar
@@ -451,6 +920,9 @@ export default function App() {
             radioPlaying={radioPlaying}
             radioDockOpen={radioDockOpen}
             isFullscreen={isFullscreen}
+            onlineSearchingCount={mp.presence.searchingVersus + mp.presence.searchingCoop}
+            authUser={auth.user}
+            onOpenAuth={() => setAuthModalOpen(true)}
             onToggleFullscreen={() => void toggleFullscreen().then(setIsFullscreen)}
             onToggleRadioDock={() => setRadioDockOpen((prev) => !prev)}
             onSelectTab={setActiveTab}
@@ -496,6 +968,10 @@ export default function App() {
               onSongAnalyzed={handleSongAnalyzed}
               onSelectSong={(song) => setSelectedSong(song)}
               onPreviewActiveChange={setMasterPreviewActive}
+              captionsEnabled={settings.captionsEnabled}
+              onToggleCaptions={() =>
+                handleUpdateSettings({ captionsEnabled: !settings.captionsEnabled })
+              }
             />
           ) : null}
 
@@ -513,6 +989,26 @@ export default function App() {
               onSongAnalyzed={handleSongAnalyzed}
               onSelectSong={(song) => setSelectedSong(song)}
               onBrowseSongs={(tab) => setActiveTab(tab)}
+            />
+          ) : null}
+
+          {activeTab === 'multi' ? (
+            <MultiplayerView
+              mp={mp}
+              auth={auth}
+              onLogin={handleAuthLogin}
+              onRegister={handleAuthRegister}
+              onOpenAuth={() => setAuthModalOpen(true)}
+              playerName={effectiveMpName}
+              accentColor={effectiveMpAccent}
+              defaultDifficulty={settings.defaultDifficulty}
+              defaultLanes={settings.defaultLanes}
+              albums={albums}
+              songPool={mpSongPool}
+              prepareStatus={mpPrepareStatus}
+              prepareProgress={mpPrepareProgress}
+              prepareError={mpPrepareError}
+              onClearPrepareError={() => setMpPrepareError(null)}
             />
           ) : null}
 
@@ -547,6 +1043,16 @@ export default function App() {
               onClose={() => setCalibrationOpen(false)}
             />
           ) : null}
+
+          {authModalOpen ? (
+            <AuthModal
+              auth={auth}
+              onLogin={handleAuthLogin}
+              onRegister={handleAuthRegister}
+              onSyncNow={handleSyncNow}
+              onClose={() => setAuthModalOpen(false)}
+            />
+          ) : null}
         </div>
       )}
 
@@ -560,6 +1066,10 @@ export default function App() {
         onToggleEnabled={() => setRadioEnabled((prev) => !prev)}
         onCloseDock={() => setRadioDockOpen(false)}
         onStatusChange={handleRadioStatus}
+        captionsEnabled={settings.captionsEnabled}
+        onToggleCaptions={() =>
+          handleUpdateSettings({ captionsEnabled: !settings.captionsEnabled })
+        }
       />
     </>
   );

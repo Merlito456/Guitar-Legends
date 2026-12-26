@@ -16,7 +16,7 @@ export type GuitarTechnique =
 
 export type HitJudgment = 'PERFECT' | 'GREAT' | 'GOOD' | 'MISS';
 export type FpsMode = 'auto' | '120' | '60';
-export type AppTab = 'play' | 'songs' | 'master' | 'band' | 'history';
+export type AppTab = 'play' | 'songs' | 'master' | 'band' | 'multi' | 'history';
 
 export type BandEmblem = 'guitar' | 'flame' | 'zap' | 'crown' | 'music' | 'disc';
 
@@ -203,6 +203,24 @@ export interface PlayRecord {
   playedAt: number;
 }
 
+export interface LyricLine {
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+export interface SongLyrics {
+  trackId: string;
+  lines: LyricLine[];
+  instrumental: boolean;
+  generatedAt: number;
+  source: 'gemini' | 'lrc' | 'lrclib' | 'embedded' | 'manual' | 'none';
+  missing?: boolean;
+  estimatedTiming?: boolean;
+  autoCaptionStatus?: 'generating' | 'error' | 'unavailable';
+  autoCaptionError?: string;
+}
+
 export interface AppSettings {
   audioOffsetMs: number; // -250 to +250
   defaultDifficulty: Difficulty;
@@ -211,6 +229,7 @@ export interface AppSettings {
   highwaySpeed: number; // 0.8 to 1.6
   hapticsEnabled: boolean;
   hitSoundEnabled: boolean;
+  captionsEnabled: boolean;
   fpsMode: FpsMode;
   controller: ControllerConfig;
 }

@@ -1,5 +1,5 @@
 const DEFAULT_DRIVE_FOLDERS = [
-  { id: '1WM9HaW76QXWiqk2hQCtlwD2qNECYr8P7', fallbackTitle: 'MUSIC' },
+  { id: '1WM9HaW76QXWiqk2hQCtlwD2qNECYr8P7', fallbackTitle: 'Guitar Legends' },
   { id: '1BjLl97hZkAC-0m2ZxHS0ZSkOWmmodb0i', fallbackTitle: 'Guitar Legends' },
   { id: '13GYXO0CZI78WXwBmcYOfUvkDuYCDq489', fallbackTitle: 'Album 6' },
 ];
@@ -110,7 +110,8 @@ async function fetchDriveFolder(
 
     const html = await upstream.text();
     const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
-    const folderTitle = titleMatch ? decodeHtmlEntities(titleMatch[1]).trim() : fallbackTitle;
+    const rawTitle = titleMatch ? decodeHtmlEntities(titleMatch[1]).trim() : fallbackTitle;
+    const folderTitle = /^music$/i.test(rawTitle) ? 'Guitar Legends' : rawTitle;
 
     const files: DriveTrackEntry[] = [];
     const seen = new Set<string>();

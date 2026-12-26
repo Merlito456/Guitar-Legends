@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import {
   CheckCircle2,
   Disc3,
@@ -13,9 +13,10 @@ import type {
   PlayRecord,
   SongBlueprint,
 } from '../types/game';
-import { HERO_BG_STUDIO } from '../data/library';
+import { CHAR_BG_REHEARSAL } from '../data/library';
 import { driveSongKey } from '../utils/albums';
 import { prepareEntryBlueprint } from '../utils/prepareEntry';
+import { AnimatedCharacterBackdrop } from './AnimatedCharacterBackdrop';
 
 interface UnlockedSongsViewProps {
   albums: AlbumSummary[];
@@ -149,19 +150,14 @@ export function UnlockedSongsView({
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#07080C]">
-      <div className="fixed inset-0 z-0 pointer-events-none" aria-hidden="true">
-        <img
-          src={HERO_BG_STUDIO}
-          alt=""
-          referrerPolicy="no-referrer"
-          className="w-full h-full object-cover object-center scale-105 opacity-60"
-        />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#07080C]/94 via-[#07080C]/80 to-[#07080C]/70" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#07080C] via-[#07080C]/70 to-[#07080C]/50" />
-      </div>
+      <AnimatedCharacterBackdrop
+        imageSrc={CHAR_BG_REHEARSAL}
+        scrim="list"
+        intensity="calm"
+      />
 
       <div className="relative z-10 h-full android-scroll px-safe">
-        <div className="mx-auto w-full max-w-[1440px] px-3.5 sm:px-6 pt-16 sm:pt-22 pb-24 space-y-4 sm:space-y-6">
+        <div className="page-scroll-pad mx-auto w-full max-w-[1440px] px-3.5 sm:px-6 space-y-4 sm:space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div>
               <p className="text-[11px] font-medium text-[#F59E0B] uppercase tracking-wider">
@@ -238,7 +234,7 @@ export function UnlockedSongsView({
           ) : null}
 
           {unlockedItems.length === 0 ? (
-            <div className="rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08] px-6 py-14 text-center space-y-3">
+            <div className="stage-panel rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08] px-6 py-14 text-center space-y-3">
               <Disc3 className="w-8 h-8 text-[#F59E0B]/80 mx-auto" />
               <div className="space-y-1">
                 <p className="text-sm font-semibold text-[#F4F5F7]">No unlocked songs yet</p>
@@ -249,14 +245,14 @@ export function UnlockedSongsView({
               <button
                 type="button"
                 onClick={onGoToAlbums}
-                className="h-9 px-4 rounded-full bg-[#F4F5F7] hover:bg-white text-[#07080C] text-xs font-semibold inline-flex items-center gap-1.5 active:scale-95 transition-transform"
+                className="stage-btn-primary h-9 px-4 rounded-full bg-[#F59E0B] hover:bg-[#FBBF24] text-[#07080C] text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 Browse Albums
               </button>
             </div>
           ) : filteredItems.length === 0 ? (
-            <div className="rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08] px-6 py-12 text-center space-y-1.5">
+            <div className="stage-panel rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08] px-6 py-12 text-center space-y-1.5">
               <p className="text-sm font-medium text-white/80">No matching songs</p>
               <p className="text-xs text-white/45">
                 {filterMode === 'favorites'
@@ -265,21 +261,22 @@ export function UnlockedSongsView({
               </p>
             </div>
           ) : (
-            <section className="rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08] overflow-hidden">
+            <section className="stage-panel rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08]">
               <div className="divide-y divide-white/[0.06]">
-                {filteredItems.map(({ album, entry, best, plays }) => {
+                {filteredItems.map(({ album, entry, best, plays }, idx) => {
                   const isBusy = busyKey === entry.key;
                   const isFav = favoriteSet.has(entry.key);
                   return (
                     <div
                       key={`${album.id}-${entry.key}`}
-                      className="flex items-center pr-2 sm:pr-2.5 hover:bg-white/[0.05] active:bg-white/[0.08] transition-colors"
+                      style={{ '--row-i': idx } as CSSProperties}
+                      className="stage-row group flex items-center pr-2 sm:pr-2.5"
                     >
                       <button
                         type="button"
                         disabled={Boolean(busyKey)}
                         onClick={() => void handleOpen(entry)}
-                        className="flex-1 min-w-0 pl-3.5 sm:pl-4 pr-2 py-2.5 flex items-center gap-3 text-left min-h-[56px]"
+                        className="relative z-10 flex-1 min-w-0 pl-3.5 sm:pl-4 pr-2 py-2.5 flex items-center gap-3 text-left min-h-[56px]"
                       >
                         <div className="relative w-10 h-10 rounded-lg overflow-hidden bg-[#1A1D26] shrink-0">
                           {entry.coverUrl ? (
@@ -287,13 +284,16 @@ export function UnlockedSongsView({
                               src={entry.coverUrl}
                               alt=""
                               referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
+                              className="stage-cover-zoom w-full h-full object-cover"
                             />
                           ) : (
                             <div className="w-full h-full flex items-center justify-center text-white/40">
                               <Disc3 className="w-4 h-4" />
                             </div>
                           )}
+                          <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                            <Play className="w-4 h-4 text-[#FBBF24] fill-current ml-0.5" />
+                          </span>
                           {entry.completed ? (
                             <span className="absolute bottom-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-[#22C55E] text-[#07080C] flex items-center justify-center shadow">
                               <CheckCircle2 className="w-2.5 h-2.5" />
@@ -302,7 +302,7 @@ export function UnlockedSongsView({
                         </div>
 
                         <div className="min-w-0 flex-1 space-y-0.5">
-                          <p className="text-[13px] sm:text-sm font-semibold text-[#F4F5F7] truncate">
+                          <p className="text-[13px] sm:text-sm font-semibold text-[#F4F5F7] group-hover:text-[#FDE68A] transition-colors truncate">
                             {entry.title}
                           </p>
                           {isBusy ? (
@@ -338,7 +338,7 @@ export function UnlockedSongsView({
                           {best ? (
                             <>
                               <div
-                                className={`font-display text-lg font-bold leading-none ${
+                                className={`stage-grade-badge font-display text-lg font-bold leading-none ${
                                   best.failed || best.grade === 'F'
                                     ? 'text-[#F87171]'
                                     : 'text-[#F59E0B]'
@@ -367,13 +367,16 @@ export function UnlockedSongsView({
                             : `Add ${entry.title} to favorites`
                         }
                         aria-pressed={isFav}
-                        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-colors active:scale-90 ${
+                        className={`stage-btn-icon relative z-10 w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
                           isFav
                             ? 'text-[#F43F5E] hover:bg-[#F43F5E]/15'
                             : 'text-white/40 hover:text-white/85 hover:bg-white/[0.08]'
                         }`}
                       >
-                        <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                        <Heart
+                          key={isFav ? 'on' : 'off'}
+                          className={`w-4 h-4 ${isFav ? 'fill-current stage-heart-pop' : ''}`}
+                        />
                       </button>
                     </div>
                   );

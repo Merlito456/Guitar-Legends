@@ -60,7 +60,7 @@ export function SongLaunchSheet({
         role="dialog"
         aria-modal="true"
         aria-label={`Launch ${song.title}`}
-        className="relative z-10 w-full max-w-md bg-[#13151B] rounded-t-2xl sm:rounded-2xl border-t sm:border border-white/[0.08] pb-safe sm:pb-0 animate-sheet-up"
+        className="stage-panel relative z-10 w-full max-w-md bg-[#13151B] rounded-t-2xl sm:rounded-2xl border-t sm:border border-white/[0.08] pb-safe sm:pb-0 animate-sheet-up"
       >
         <div className="flex sm:hidden justify-center pt-2.5 pb-1.5">
           <div className="w-8 h-1 rounded-full bg-white/20" />
@@ -107,20 +107,23 @@ export function SongLaunchSheet({
                   onClick={onToggleFavorite}
                   aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
                   aria-pressed={isFavorite}
-                  className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors active:scale-90 ${
+                  className={`stage-btn-icon w-9 h-9 rounded-full flex items-center justify-center ${
                     isFavorite
                       ? 'text-[#F43F5E] hover:bg-[#F43F5E]/15'
                       : 'text-[#8B92A5] hover:text-[#F4F5F7] hover:bg-white/[0.06]'
                   }`}
                 >
-                  <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
+                  <Heart
+                    key={isFavorite ? 'on' : 'off'}
+                    className={`w-4 h-4 ${isFavorite ? 'fill-current stage-heart-pop' : ''}`}
+                  />
                 </button>
               ) : null}
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Close"
-                className="w-9 h-9 rounded-full flex items-center justify-center text-[#8B92A5] hover:bg-white/[0.06]"
+                className="stage-btn-icon w-9 h-9 rounded-full flex items-center justify-center text-[#8B92A5] hover:text-white hover:bg-white/[0.06]"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -184,10 +187,10 @@ export function SongLaunchSheet({
                     key={lvl.id}
                     type="button"
                     onClick={() => setDifficulty(lvl.id)}
-                    className={`py-2 px-1 rounded-lg border text-center transition-colors min-h-[44px] ${
+                    className={`stage-btn-secondary py-2 px-1 rounded-lg border text-center min-h-[44px] ${
                       active
-                        ? 'bg-[#F59E0B] border-[#F59E0B] text-[#0B0C10]'
-                        : 'bg-[#1A1D26] border-white/[0.06] text-[#D7DCE8] active:bg-[#232734]'
+                        ? 'bg-[#F59E0B] border-[#F59E0B] text-[#0B0C10] shadow-[0_0_16px_rgba(245,158,11,0.35)]'
+                        : 'bg-[#1A1D26] border-white/[0.06] text-[#D7DCE8] hover:bg-[#232734]'
                     }`}
                   >
                     <div className="text-xs font-semibold leading-tight">{lvl.label}</div>
@@ -212,8 +215,10 @@ export function SongLaunchSheet({
                   key={count}
                   type="button"
                   onClick={() => setLanes(count)}
-                  className={`px-3 py-1.5 text-[11px] font-semibold rounded-md transition-colors min-h-[34px] ${
-                    lanes === count ? 'bg-[#F59E0B] text-[#0B0C10]' : 'text-[#8B92A5]'
+                  className={`stage-btn-secondary px-3 py-1.5 text-[11px] font-semibold rounded-md min-h-[34px] ${
+                    lanes === count
+                      ? 'bg-[#F59E0B] text-[#0B0C10] shadow-[0_0_14px_rgba(245,158,11,0.3)]'
+                      : 'text-[#8B92A5] hover:text-white'
                   }`}
                 >
                   {count} Lanes
@@ -241,7 +246,7 @@ export function SongLaunchSheet({
             <button
               type="button"
               onClick={() => onLaunch(song, difficulty, lanes)}
-              className="w-full h-11 rounded-xl bg-[#F4F5F7] hover:bg-white text-[#07080C] font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
+              className="stage-btn-primary w-full h-11 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#07080C] font-semibold text-sm flex items-center justify-center gap-2"
             >
               <Play className="w-4 h-4 fill-current" />
               Play Guitar Chart

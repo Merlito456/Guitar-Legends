@@ -8,6 +8,13 @@ export const HERO_BG_ARENA = '/src/assets/images/ps5_bg_arena_1798053471103.jpg'
 export const HERO_BG_STUDIO = '/src/assets/images/ps5_bg_studio_1798053471148.jpg';
 export const HERO_BG_ACOUSTIC = '/src/assets/images/ps5_bg_acoustic_1798053470287.jpg';
 
+export const CHAR_BG_LEAD_GUITARIST = '/src/assets/images/char_lead_guitarist_1798298971446.jpg';
+export const CHAR_BG_REHEARSAL = '/src/assets/images/char_crowd_shredder_1798298971167.jpg';
+export const CHAR_BG_PRODUCER = '/src/assets/images/char_sound_engineer_1798298972167.jpg';
+export const CHAR_BG_BAND = '/src/assets/images/char_band_ensemble_1798298973998.jpg';
+export const CHAR_BG_ENCORE = '/src/assets/images/char_champion_trophy_1798298972865.jpg';
+export const CHAR_BG_STAGE = '/src/assets/images/char_stage_performer_1798298973041.jpg';
+
 export const CURATED_LIBRARY: SongBlueprint[] = [
   {
     id: 'yt-0J2QdDbelmY',
@@ -200,7 +207,7 @@ export const CURATED_LIBRARY: SongBlueprint[] = [
     source: 'synth',
     synthPreset: 'drive',
     title: 'Amber Overdrive',
-    artist: 'Guitar Legends Studio',
+    artist: 'Guitar Legends',
     localCover: COVER_SOLO,
     bpm: 132,
     beatGridOffsetSec: 0,
@@ -411,7 +418,7 @@ export const CURATED_LIBRARY: SongBlueprint[] = [
     source: 'synth',
     synthPreset: 'indie',
     title: 'Copper Strings',
-    artist: 'Guitar Legends Studio',
+    artist: 'Guitar Legends',
     localCover: COVER_ACOUSTIC,
     bpm: 108,
     beatGridOffsetSec: 0,

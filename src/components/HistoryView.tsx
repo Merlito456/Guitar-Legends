@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { AppSettings, PlayRecord } from '../types/game';
 
@@ -18,7 +19,7 @@ export function HistoryView({
   const bestCombo = history.length > 0 ? Math.max(...history.map((r) => r.maxCombo)) : 0;
 
   return (
-    <div className="relative z-10 h-full android-scroll pt-15 sm:pt-20 pb-22 px-safe">
+    <div className="relative z-10 h-full android-scroll page-scroll-pad px-safe">
       <div className="mx-auto w-full max-w-3xl px-3.5 sm:px-6 space-y-4">
         <header className="space-y-0.5">
           <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-[#F4F5F7]">
@@ -30,7 +31,7 @@ export function HistoryView({
         </header>
 
         {/* Summary Metrics */}
-        <div className="grid grid-cols-3 divide-x divide-white/[0.08] py-3 rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08] shadow-xl shadow-black/40">
+        <div className="stage-panel grid grid-cols-3 divide-x divide-white/[0.08] py-3 rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08]">
           <div className="text-center px-2">
             <div className="font-display text-2xl sm:text-3xl font-extrabold text-[#F4F5F7] tabular-nums leading-none">
               {history.length}
@@ -55,7 +56,7 @@ export function HistoryView({
         <button
           type="button"
           onClick={onOpenCalibration}
-          className="w-full py-3 px-3.5 rounded-2xl bg-[#0B0C10]/74 hover:bg-[#111319]/80 backdrop-blur-xl border border-white/[0.08] flex items-center justify-between text-left min-h-[52px] transition-colors shadow-lg shadow-black/30"
+          className="stage-panel stage-btn-secondary w-full py-3 px-3.5 rounded-2xl bg-[#0B0C10]/74 hover:bg-[#111319]/80 backdrop-blur-xl border border-white/[0.08] flex items-center justify-between text-left min-h-[52px]"
         >
           <div>
             <p className="text-[13px] sm:text-sm font-semibold text-[#F4F5F7]">Sync &amp; Performance</p>
@@ -67,14 +68,14 @@ export function HistoryView({
         </button>
 
         {/* Recent Runs List */}
-        <div className="rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08] p-3.5 sm:p-5 space-y-2 shadow-xl shadow-black/40">
+        <div className="stage-panel rounded-2xl bg-[#0B0C10]/74 backdrop-blur-xl border border-white/[0.08] p-3.5 sm:p-5 space-y-2">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-lg sm:text-xl font-bold text-[#F4F5F7]">Recent Runs</h2>
             {history.length > 0 ? (
               <button
                 type="button"
                 onClick={onClearHistory}
-                className="inline-flex items-center gap-1 text-[11px] text-white/55 hover:text-[#EF4444] min-h-[32px] px-1.5 transition-colors whitespace-nowrap shrink-0"
+                className="stage-btn-icon inline-flex items-center gap-1 rounded-lg text-[11px] text-white/55 hover:text-[#EF4444] hover:bg-[#EF4444]/10 min-h-[32px] px-2 whitespace-nowrap shrink-0"
               >
                 <Trash2 className="w-3 h-3" />
                 Clear
@@ -87,11 +88,15 @@ export function HistoryView({
               Finish a song to record your score, accuracy, and streak here.
             </div>
           ) : (
-            <div className="divide-y divide-white/[0.06]">
-              {history.map((rec) => (
-                <div key={rec.id} className="py-2.5 flex items-center gap-2.5 min-h-[52px]">
+            <div className="divide-y divide-white/[0.06] -mx-3.5 sm:-mx-5">
+              {history.map((rec, idx) => (
+                <div
+                  key={rec.id}
+                  style={{ '--row-i': idx } as CSSProperties}
+                  className="stage-row group px-3.5 sm:px-5 py-2.5 flex items-center gap-2.5 min-h-[52px]"
+                >
                   <div
-                    className={`w-9 h-9 rounded-lg border flex items-center justify-center font-display text-lg font-extrabold shrink-0 ${
+                    className={`stage-grade-badge relative z-10 w-9 h-9 rounded-lg border flex items-center justify-center font-display text-lg font-extrabold shrink-0 ${
                       rec.failed
                         ? 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
                         : 'bg-white/[0.06] border-white/[0.08] text-[#F59E0B]'
@@ -99,14 +104,16 @@ export function HistoryView({
                   >
                     {rec.grade}
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[13px] font-semibold text-[#F4F5F7] truncate leading-tight">{rec.title}</p>
+                  <div className="relative z-10 min-w-0 flex-1">
+                    <p className="text-[13px] font-semibold text-[#F4F5F7] group-hover:text-[#FDE68A] transition-colors truncate leading-tight">
+                      {rec.title}
+                    </p>
                     <p className="text-[11px] text-white/55 truncate tabular-nums mt-0.5">
                       {rec.failed ? <span className="text-[#F87171] font-semibold">Failed · </span> : null}
                       {rec.difficulty} · {rec.laneCount}L · {rec.accuracy}% · {rec.maxCombo} streak
                     </p>
                   </div>
-                  <div className="text-right shrink-0">
+                  <div className="relative z-10 text-right shrink-0">
                     <div className="font-mono-num text-xs font-semibold text-[#F4F5F7]">
                       {rec.score.toLocaleString()}
                     </div>
